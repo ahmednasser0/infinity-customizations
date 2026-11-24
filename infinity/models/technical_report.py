@@ -653,43 +653,63 @@ class TechnicalReport(models.Model):
             'infinity.action_report_technical_report').report_action(self)
 
     # --- The parts asked for, turned into a quotation ---------------------
-    # Remembered so a second press opens what the first press made, rather
-    # than quoting the same parts over again. Somebody pressing twice means
-    # "did that work?", not "do it twice".
+    # One open quotation is shared by every visit to the same project for
+    # the same customer. A part asked for on any of those visits goes on
+    # it while it is still a quotation; once it has been confirmed the next
+    # part asked for starts a new one, and the visits share that instead.
+    #
+    # sale_quotation_id is no longer which quotation is open - that is
+    # looked up, see _infinity_open_quotation - but the last one this
+    # report put parts on. It is the report's memory that its button has
+    # been pressed: until then nothing on it is quoted by itself.
     sale_quotation_id = fields.Many2one(
         'sale.order', string='Quotation', readonly=True, copy=False)
 
     # The trail this report has left on the Sales side, in two halves: what
     # is still being asked for, and what somebody has actually agreed to.
-    # One box held both before, and a report with four orders against it
-    # could not be read: there was no telling which of them was money and
-    # which was a question.
     #
-    # Both read the same inverse field and differ only by state, so an
-    # order moves from the first box to the second by being confirmed, with
-    # nothing here to keep in step.
+    # Worked out from the parts rather than read off the order's
+    # infinity_technical_report_id. That field names the visit that raised
+    # an order, and an order shared by several visits carries parts from
+    # all of them - so each of those reports lists it, not only the first.
     #
     # A cancelled order is in neither box. It is not being asked for any
     # more and it was never agreed to, so it belongs under neither heading.
-    # Nothing on this form lists it: action_open_quotations below would,
-    # but no button calls it yet.
-    sale_quotation_ids = fields.One2many(
-        'sale.order', 'infinity_technical_report_id',
-        string='Quotations', domain=[('state', 'in', ('draft', 'sent'))],
-        readonly=True)
+    sale_quotation_ids = fields.Many2many(
+        'sale.order', string='Quotations', compute='_compute_sale_orders')
     # Labelled apart from agreement_sale_order_id, which is the one order
     # this report reads its contract from. Two fields of one model sharing
-    # a label is what Odoo warns about, and 'Sales Order' beside 'Sales
-    # Orders' in a search list tells nobody which is which. The form shows
-    # this one as Sales Orders, where it is the only one of its kind on
-    # screen.
-    sale_order_ids = fields.One2many(
-        'sale.order', 'infinity_technical_report_id',
-        string='Sales Orders From This Report',
-        domain=[('state', '=', 'sale')], readonly=True)
+    # a label is what Odoo warns about. The form shows this one as Sales
+    # Orders, where it is the only one of its kind on screen.
+    sale_order_ids = fields.Many2many(
+        'sale.order', string='Sales Orders From This Report',
+        compute='_compute_sale_orders')
+
+    def _infinity_orders(self):
+        """Every order carrying one of this report's parts, or raised by it."""
+        self.ensure_one()
+        SaleOrder = self.env['sale.order']
+        ids = [line._origin.id for line in self.spare_requested_ids
+               if line._origin.id]
+        orders = SaleOrder
+        if ids:
+            orders = self.env['sale.order.line'].search(
+                [('infinity_spare_line_id', 'in', ids)]).order_id
+        if self._origin.id:
+            orders |= SaleOrder.search(
+                [('infinity_technical_report_id', '=', self._origin.id)])
+        return orders
+
+    def _compute_sale_orders(self):
+        for record in self:
+            orders = record._infinity_orders()
+            record.sale_quotation_ids = orders.filtered(
+                lambda order: order.state in ('draft', 'sent'))
+            record.sale_order_ids = orders.filtered(
+                lambda order: order.state == 'sale')
 
     def action_open_quotations(self):
-        """Every order this report has produced, in whatever state.
+        """Every order carrying this report's parts, in whatever state.
 
         Including the cancelled ones, which neither box on the form shows.
         """
@@ -698,7 +718,7 @@ class TechnicalReport(models.Model):
             'type': 'ir.actions.act_window',
             'name': _('Quotations and Orders'),
             'res_model': 'sale.order',
-            'domain': [('infinity_technical_report_id', '=', self.id)],
+            'domain': [('id', 'in', self._infinity_orders().ids)],
             'view_mode': 'list,form',
             'context': {'create': False},
         }
@@ -706,71 +726,23 @@ class TechnicalReport(models.Model):
     def action_set_to_quotation(self):
         """Quote the Spare Parts Requested, for this customer and project.
 
+        Onto the quotation already open for this project and customer,
+        whichever visit raised it, and onto a new one only where there is
+        none. A part already on a quotation or an order is not quoted
+        again, so pressing twice opens what the first press made.
+
         Nothing is quoted where nothing was asked for: the button is left to
         do nothing rather than complain, which is what was asked for.
         """
         self.ensure_one()
-
-        # A quotation that is still a quotation is the one this report made,
-        # so it is opened rather than duplicated. One that has been
-        # confirmed is no longer open to having parts dropped into it - the
-        # customer has agreed to what was on it - so the parts added since
-        # are quoted afresh.
-        if self.sale_quotation_id and self._quotation_is_open():
-            return self._open_quotation()
-
-        # Only what is not on an order already. This used to take every
-        # ticked line, so pressing the button after a quotation had been
-        # confirmed quoted the whole of that order over again.
         lines = self._quotable_lines()
-        if not lines:
-            # nothing new to quote: show the last one rather than nothing
-            return self._open_quotation() if self.sale_quotation_id else False
-
-        partner = self.task_partner_id or self.agreement_partner_id
-        if not partner:
-            return False
-
-        order = self._infinity_env('sale.order').create({
-            'partner_id': partner.id,
-            # sale_project's own field. Its view limits the choice to
-            # billable projects, but that is a domain on a dropdown, not a
-            # constraint - written from here any project is accepted, and
-            # since 0.60 every project is billable anyway.
-            'project_id': self.task_project_id.id or False,
-            'origin': self.serial_number or self.task_name or '',
-            'infinity_technical_report_id': self.id,
-            'order_line': [
-                (0, 0, {
-                    'product_id': line.product_id.id,
-                    # The description written out rather than left to be
-                    # computed. It was added in 0.94 against the words
-                    # 'Technical Report' appearing in it, which was in
-                    # fact the default_name leaking in - see _infinity_env,
-                    # where that is now cleared at the source. It is kept
-                    # because it is still the right value and says so.
-                    'name': line.product_id
-                            .get_product_multiline_description_sale(),
-                    # The quantity as the engineer wrote it, including a
-                    # zero. A quantity nobody asked for is not a detail to
-                    # invent on their behalf.
-                    'product_uom_qty': line.qty,
-                    # The line this came from. Every other path that
-                    # quotes a part wrote this and the button did not, and
-                    # it is the only thing joining a quotation line back
-                    # to the part that asked for it - so on a quotation
-                    # the button had made, unticking Quote took nothing
-                    # off and changing a quantity reached nothing.
-                    # Matching by product instead would be a guess the
-                    # moment the same product is asked for twice.
-                    'infinity_spare_line_id': line.id,
-                })
-                for line in lines
-            ],
-        })
-        self.sale_quotation_id = order
-        return self._open_quotation()
-
+        if lines:
+            if self._infinity_open_quotation():
+                self._infinity_quote_lines(lines)
+            else:
+                self._infinity_quote_new(lines)
+        target = self._infinity_open_quotation() or self.sale_quotation_id
+        return self._open_quotation(target) if target else False
 
     # --- The parts consumed under the contract, sent out --------------------
     delivery_picking_ids = fields.One2many(
@@ -1087,24 +1059,15 @@ class TechnicalReport(models.Model):
         self.ensure_one()
         return self.env[model].with_context(clean_context(self.env.context))
 
-    def _quotation_is_open(self):
-        """Whether this report's quotation is still a quotation.
-
-        Draft and Sent are a quotation. Confirmed is an order somebody has
-        agreed to, and Cancelled is nothing at all - neither takes a part
-        added afterwards.
-        """
-        self.ensure_one()
-        return self.sale_quotation_id.state in ('draft', 'sent')
 
     def _quotable_lines(self, lines=None):
         """The requested parts that are charged for and still to be quoted.
 
         The ticked ones - of `lines`, or of the whole report - less any
-        already on an order of this report's that still stands, quotation
-        or confirmed. Matched by the line a quotation line came from, not
-        by product. A cancelled order does not count, so its parts come
-        back into the list.
+        already on an order that still stands, quotation or confirmed.
+        Matched by the line a quotation line came from, not by product. A
+        cancelled order does not count, so its parts come back into the
+        list.
         """
         self.ensure_one()
         if lines is None:
@@ -1119,101 +1082,164 @@ class TechnicalReport(models.Model):
         ]).infinity_spare_line_id
         return lines - taken
 
+    def _infinity_open_quotation(self):
+        """The quotation this report's parts go on, while there is one.
+
+        Shared by every visit to the same project for the same customer:
+        the newest quotation this module has raised for them that is still
+        a quotation. The customer is compared as a company, so two visits
+        booked under different contacts of one customer share it too.
+
+        A quotation somebody made by hand in Sales for the same customer
+        is not one of them - parts from a visit are not dropped into an
+        offer somebody else is writing. And without a project there is
+        nothing to share across, so the report keeps to its own.
+        """
+        self.ensure_one()
+        domain = [('state', 'in', ('draft', 'sent')),
+                  ('infinity_technical_report_id', '!=', False)]
+        partner = self.task_partner_id or self.agreement_partner_id
+        customer = partner.commercial_partner_id
+        if self.task_project_id and customer:
+            domain += [
+                ('project_id', '=', self.task_project_id.id),
+                ('partner_id.commercial_partner_id', '=', customer.id),
+            ]
+        else:
+            domain += [('infinity_technical_report_id', '=', self.id)]
+        return self.env['sale.order'].search(domain, order='id desc', limit=1)
+
+    def _quotation_is_open(self):
+        """Whether there is a quotation open for this report's parts."""
+        self.ensure_one()
+        return bool(self._infinity_open_quotation())
+
     def _infinity_quote_pending(self, lines):
         """Quote whichever of these parts no order carries yet.
 
-        Onto the open quotation where there is one. Where the last one has
-        been confirmed - or cancelled - on a quotation of their own: an
-        order somebody agreed to takes nothing more. Where nothing has ever
-        been quoted nothing happens, and the button makes the first.
+        Onto the open quotation where there is one. Where there is none -
+        the last one has been confirmed, or cancelled - on a new one: an
+        order somebody agreed to takes nothing more. Where this report's
+        button has never been pressed nothing happens, and it makes the
+        first.
         """
         self.ensure_one()
-        # Nothing quoted yet is answered without searching the order lines:
-        # this runs on every part added, by people who may not read sales.
+        # Answered without searching the order lines: this runs on every
+        # part added, by people who may not read sales.
         if not self.sale_quotation_id:
             return
         lines = self._quotable_lines(lines)
         if not lines:
             return
-        if self._quotation_is_open():
+        if self._infinity_open_quotation():
             self._infinity_quote_lines(lines)
         else:
             self._infinity_quote_new(lines)
 
+    def _infinity_quote_values(self, line):
+        """A quotation line for this requested part."""
+        return {
+            'product_id': line.product_id.id,
+            # The description written out rather than left to be
+            # computed. It was added in 0.94 against the words 'Technical
+            # Report' appearing in it, which was in fact the default_name
+            # leaking in - see _infinity_env, where that is now cleared at
+            # the source. It is kept because it is still the right value.
+            'name': line.product_id.get_product_multiline_description_sale(),
+            # The quantity as the engineer wrote it, including a zero. A
+            # quantity nobody asked for is not a detail to invent on their
+            # behalf.
+            'product_uom_qty': line.qty,
+            # The line this came from: the only thing joining a quotation
+            # line back to the part that asked for it. Matching by product
+            # instead would be a guess the moment the same product is
+            # asked for twice - and on a shared quotation, by two visits.
+            'infinity_spare_line_id': line.id,
+        }
+
     def _infinity_quote_new(self, lines):
         """Quote these parts on a quotation of their own.
 
-        Used when the parts arrive after the last quotation was confirmed:
-        that one is an order somebody agreed to and cannot take a new line,
-        so what was asked for since is quoted by itself.
+        The first, from the button, and each one after the last was
+        confirmed: that one is an order somebody agreed to and cannot take
+        a new line. The visits to this project for this customer share it
+        from then on.
         """
         self.ensure_one()
         lines = lines.filtered(
             lambda line: line.product_id and line.to_quotation)
         partner = self.task_partner_id or self.agreement_partner_id
         if not (lines and partner):
-            return
+            return self.env['sale.order']
         order = self._infinity_env('sale.order').create({
             'partner_id': partner.id,
+            # sale_project's own field, and what the quotation is shared
+            # by. Its view limits the choice to billable projects, but
+            # that is a domain on a dropdown, not a constraint - and since
+            # 0.60 every project is billable anyway.
             'project_id': self.task_project_id.id or False,
             'origin': self.serial_number or self.task_name or '',
             'infinity_technical_report_id': self.id,
-            'order_line': [
-                (0, 0, {
-                    'product_id': line.product_id.id,
-                    # as above: the product's own words, nothing added
-                    'name': line.product_id
-                            .get_product_multiline_description_sale(),
-                    'product_uom_qty': line.qty,
-                    'infinity_spare_line_id': line.id,
-                })
-                for line in lines
-            ],
+            'order_line': [(0, 0, self._infinity_quote_values(line))
+                           for line in lines],
         })
         self.sale_quotation_id = order
+        return order
+
+    def _infinity_origin_with_me(self, order):
+        """The order's Source Document, with this visit added to it.
+
+        A shared quotation is fed by several visits, and the source
+        document is where Sales looks to see what an order came from.
+        """
+        mine = self.serial_number or self.task_name or ''
+        parts = [part.strip() for part in (order.origin or '').split(',')
+                 if part.strip()]
+        if mine and mine not in parts:
+            parts.append(mine)
+        return ', '.join(parts)
 
     def _infinity_quote_lines(self, lines):
-        """Put these requested parts on this report's open quotation.
+        """Put these requested parts on the open quotation.
 
-        Called when a part is added to a report that already has one, so
-        the quotation keeps up with the report instead of being a snapshot
-        of the moment the button was pressed. Nothing happens where there
-        is no quotation, or where it has been confirmed: see above.
+        Whichever visit raised it: see _infinity_open_quotation. Nothing
+        happens where there is none open.
         """
         self.ensure_one()
-        if not (self.sale_quotation_id and self._quotation_is_open()):
+        order = self._infinity_open_quotation()
+        if not order:
             return
         lines = lines.filtered(
             lambda line: line.product_id and line.to_quotation)
         if not lines:
             return
-        self.sale_quotation_id.with_context(
-                clean_context(self.env.context)).write({
-            'order_line': [
-                (0, 0, {
-                    'product_id': line.product_id.id,
-                    # as above: the product's own words, nothing added
-                    'name': line.product_id
-                            .get_product_multiline_description_sale(),
-                    'product_uom_qty': line.qty,
-                    'infinity_spare_line_id': line.id,
-                })
-                for line in lines
-            ],
+        order.with_context(clean_context(self.env.context)).write({
+            'origin': self._infinity_origin_with_me(order),
+            'order_line': [(0, 0, self._infinity_quote_values(line))
+                           for line in lines],
         })
+        self.sale_quotation_id = order
 
     def _infinity_quoted_lines(self, lines):
-        """The quotation lines these requested parts were quoted as."""
+        """The lines, on quotations still open, these parts were quoted as.
+
+        Found through the parts themselves rather than through one
+        quotation: on a shared quotation the report is not the only one
+        with lines on it, and a part may still sit on an older open
+        quotation from before they were shared.
+        """
         self.ensure_one()
-        if not (self.sale_quotation_id and lines):
+        if not lines:
             return self.env['sale.order.line']
-        return self.sale_quotation_id.order_line.filtered(
-            lambda order_line: order_line.infinity_spare_line_id in lines)
+        return self.env['sale.order.line'].search([
+            ('infinity_spare_line_id', 'in', lines.ids),
+            ('order_id.state', 'in', ('draft', 'sent')),
+        ])
 
     def _infinity_requote_lines(self, lines):
         """Carry a change to these parts onto the quotation.
 
-        A part on the open quotation is edited there. A part on an order
+        A part on an open quotation is edited there. A part on an order
         that has been confirmed never gets here: its line is closed on the
         report and refuses the edit - see SpareRequested.infinity_locked.
         And a part on no order at all, ticked Quote after the last
@@ -1221,11 +1247,10 @@ class TechnicalReport(models.Model):
         is.
         """
         self.ensure_one()
-        is_open = bool(self.sale_quotation_id) and self._quotation_is_open()
         pending = lines.browse()
         for line in lines.filtered(
                 lambda line: line.product_id and line.to_quotation):
-            quoted = self._infinity_quoted_lines(line) if is_open else None
+            quoted = self._infinity_quoted_lines(line)
             if not quoted:
                 pending |= line
                 continue
@@ -1238,25 +1263,40 @@ class TechnicalReport(models.Model):
         self._infinity_quote_pending(pending)
 
     def _infinity_unquote_lines(self, lines):
-        """Take these parts off the open quotation.
+        """Take these parts off whatever open quotation carries them.
 
         A quotation that has been confirmed is left alone: the customer
         agreed to what was on it, and a report cannot take a line out of
         something somebody has already said yes to.
         """
         self.ensure_one()
-        if not (self.sale_quotation_id and self._quotation_is_open()):
-            return
-        self._infinity_quoted_lines(lines).unlink()
+        quoted = self._infinity_quoted_lines(lines)
+        orders = quoted.order_id
+        quoted.unlink()
+        # A visit whose last part has left a shared quotation is no longer
+        # one of its sources. The visit that raised it stays named on it
+        # whatever is left, the way it always was.
+        mine = self.serial_number or self.task_name or ''
+        ours = self.spare_requested_ids
+        for order in orders:
+            if order.infinity_technical_report_id.id == self.id or not mine:
+                continue
+            if order.order_line.filtered(
+                    lambda order_line: order_line.infinity_spare_line_id in ours):
+                continue
+            parts = [part.strip() for part in (order.origin or '').split(',')
+                     if part.strip() and part.strip() != mine]
+            order.origin = ', '.join(parts)
 
-    def _open_quotation(self):
-        """The quotation this report made, on its own form."""
+    def _open_quotation(self, order=None):
+        """A quotation on its own form - this report's last, by default."""
         self.ensure_one()
+        order = order or self.sale_quotation_id
         return {
             'type': 'ir.actions.act_window',
-            'name': self.sale_quotation_id.display_name,
+            'name': order.display_name,
             'res_model': 'sale.order',
-            'res_id': self.sale_quotation_id.id,
+            'res_id': order.id,
             'view_mode': 'form',
             'target': 'current',
         }
