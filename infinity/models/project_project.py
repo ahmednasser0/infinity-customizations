@@ -33,13 +33,20 @@ class ProjectProject(models.Model):
     # press at all. The other two are left alone - they are defaults now,
     # not rules, so the box has to be a box.
     #
+    # None of them is required. They were, and required on a field means a
+    # NOT NULL constraint on its column, which Odoo tries to add on every
+    # upgrade and cannot wherever an older project has the column empty:
+    # it logs "column ... contains null values" as an ERROR, and odoo.sh
+    # fails the build on it. That is what the first build of the STG branch
+    # ran into, its database being a copy of production. On a checkbox it
+    # bought nothing anyway - a box always has an answer on the form, and
+    # an empty one reads as no.
+    #
     # Only fields from this module's own dependencies are named here.
     # Redefining one the database has never heard of would not adjust it, it
     # would invent it, and is_fsm and allow_material belong to Field Service.
     # Those two stay clickable and write() below puts them back.
-    allow_recurring_tasks = fields.Boolean(required=True)
-    allow_milestones = fields.Boolean(required=True)
-    allow_billable = fields.Boolean(required=True, readonly=True)
+    allow_billable = fields.Boolean(readonly=True)
 
     @api.model
     def default_get(self, fields_list):
