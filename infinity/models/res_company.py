@@ -16,3 +16,15 @@ class ResCompany(models.Model):
     # belongs to a company, so each company has to be able to name its own.
     infinity_consumption_picking_type_id = fields.Many2one(
         'stock.picking.type', string='Contract Materials Operation Type')
+
+    # The journal the stock entries of those transfers are posted to. Odoo
+    # posts every stock entry to the one Stock Journal on the company; this
+    # sends the ones for contract materials somewhere of their own, so they
+    # can be read apart from ordinary sales and purchases. Left empty, they
+    # go to the Stock Journal like everything else.
+    #
+    # Only a miscellaneous journal: a stock entry is neither a sale nor a
+    # purchase, and a sales or bank journal would number it as one.
+    infinity_consumption_journal_id = fields.Many2one(
+        'account.journal', string='Contract Materials Journal',
+        check_company=True, domain=[('type', '=', 'general')])

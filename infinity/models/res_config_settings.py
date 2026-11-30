@@ -13,3 +13,6 @@ class ResConfigSettings(models.TransientModel):
     infinity_consumption_picking_type_id = fields.Many2one(
         related='company_id.infinity_consumption_picking_type_id',
         readonly=False)
+    infinity_consumption_journal_id = fields.Many2one(
+        related='company_id.infinity_consumption_journal_id',
+        readonly=False)

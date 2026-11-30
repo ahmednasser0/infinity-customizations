@@ -1,3 +1,5 @@
+from collections import defaultdict
+
 from odoo import _, api, fields, models
 from odoo.exceptions import UserError
 
@@ -7,6 +9,52 @@ _OPEN = ('draft', 'waiting', 'confirmed', 'partially_available', 'assigned')
 
 class StockMove(models.Model):
     _inherit = 'stock.move'
+
+    # --- Where a contract-material entry is posted --------------------------
+    # Odoo posts every stock entry to the company's Stock Journal, and writes
+    # it into the entry itself:
+    #
+    #     'journal_id': company.account_stock_journal_id.id,
+    #
+    # inside stock_account's _create_account_move. Copying that method to
+    # change one line would leave this module carrying Odoo's valuation code
+    # through every upgrade. Instead the moves are sorted before it runs,
+    # and the contract-material ones are handed over with a note in the
+    # context saying which journal to use in place of the Stock Journal.
+    # account.move.create reads the note - see models/account_move.py.
+
+    def _infinity_contract_journal(self):
+        """The journal this move's entry goes to, if it is one of ours.
+
+        A move under the operation type chosen for Contract Materials, or
+        the return of one - a return under a different operation type is
+        still that transfer being undone, and its entry belongs beside the
+        one it reverses. Nothing where no journal has been chosen.
+        """
+        self.ensure_one()
+        company = self.company_id
+        journal = company.infinity_consumption_journal_id
+        kind = company.infinity_consumption_picking_type_id
+        if not (journal and kind):
+            return self.env['account.journal']
+        returned = self.origin_returned_move_id
+        if self.picking_type_id == kind or (
+                returned and returned.picking_type_id == kind):
+            return journal
+        return self.env['account.journal']
+
+    def _create_account_move(self):
+        groups = defaultdict(lambda: self.env['stock.move'])
+        for move in self:
+            groups[move._infinity_contract_journal()] |= move
+        account_moves = self.env['account.move']
+        for journal, moves in groups.items():
+            if journal:
+                moves = moves.with_context(infinity_stock_journal=(
+                    journal.company_id.account_stock_journal_id.id,
+                    journal.id))
+            account_moves |= super(StockMove, moves)._create_account_move()
+        return account_moves
 
     # The requested spare part this move sends out, where it was raised from
     # a Technical Report. Matching back by product would be a guess the
