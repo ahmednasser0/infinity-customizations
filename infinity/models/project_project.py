@@ -95,6 +95,29 @@ class ProjectProject(models.Model):
             stages.write({'project_ids': [(4, project.id) for project in projects]})
         return projects
 
+    @api.model
+    def name_create(self, name):
+        """A project made on the fly joins the stages there are.
+
+        Odoo gives a project created from a Project box - on a task, on an
+        order - a brand new stage called New, every time. That stage is
+        made personal and becomes shared only once it is put on the
+        project, so the stage's own create cannot see it is a copy. It is
+        caught here instead, after Odoo has made it.
+
+        Only the stages Odoo made in this call are looked at. Copies that
+        were already in the database before are not this method's to
+        tidy away.
+        """
+        Stage = self.env['project.task.type'].with_context(active_test=False)
+        newest = Stage.search([], order='id desc', limit=1).id or 0
+        result = super().name_create(name)
+        if result:
+            project = self.browse(result[0])
+            made = project.type_ids.filtered(lambda stage: stage.id > newest)
+            made._infinity_fold_into_twins()
+        return result
+
     def write(self, vals):
         """Keep the always-on three on, whatever a write asks for.
 
