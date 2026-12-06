@@ -125,15 +125,24 @@ class SaleOrder(models.Model):
         return self.machine_lot_id.name or ''
 
     def _engine_product(self):
-        """The machine on this order, as the lines have it.
+        """The machine on this order whose model and make are known.
 
-        The line works it out from what it sells - a kit answers with the
-        component ticked Engine, anything else answers with nothing - and
-        the order reports the first line that names one, the way it reports
-        the first serial.
+        The line works out its machine from what it sells: a kit answers
+        with the component ticked Engine, and anything that is not a kit
+        answers with itself - a toner and an installation service included.
+        So the first line is not necessarily the machine. Taking it, as
+        this used to, meant an order that opened with a toner line read
+        its model and make off the toner, found nothing, and never looked
+        at the kit on the line below.
+
+        The order takes the first line whose machine carries a model or a
+        make on its Machine tab, which is the one that can answer. Nothing,
+        where no line can.
         """
         self.ensure_one()
-        return self.order_line.mapped('engine_product_id')[:1]
+        return self.order_line.mapped('engine_product_id').filtered(
+            lambda machine: machine.infinity_machine_model
+            or machine.infinity_manufacturer)[:1]
 
     # --- Contract Type identity ------------------------------------------
     # These name the contract type rather than set this order's terms, so
