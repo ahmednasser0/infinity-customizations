@@ -23,25 +23,83 @@ class StockMove(models.Model):
     # context saying which journal to use in place of the Stock Journal.
     # account.move.create reads the note - see models/account_move.py.
 
-    def _infinity_contract_journal(self):
-        """The journal this move's entry goes to, if it is one of ours.
+    def _infinity_is_contract_material(self):
+        """Whether this move is an Issue Contract Materials one.
 
         A move under the operation type chosen for Contract Materials, or
         the return of one - a return under a different operation type is
         still that transfer being undone, and its entry belongs beside the
-        one it reverses. Nothing where no journal has been chosen.
+        one it reverses.
         """
         self.ensure_one()
-        company = self.company_id
-        journal = company.infinity_consumption_journal_id
-        kind = company.infinity_consumption_picking_type_id
-        if not (journal and kind):
-            return self.env['account.journal']
+        kind = self.company_id.infinity_consumption_picking_type_id
+        if not kind:
+            return False
         returned = self.origin_returned_move_id
-        if self.picking_type_id == kind or (
-                returned and returned.picking_type_id == kind):
+        return self.picking_type_id == kind or bool(
+            returned and returned.picking_type_id == kind)
+
+    def _infinity_contract_journal(self):
+        """The journal this move's entry goes to, if it is one of ours.
+
+        Nothing where no journal has been chosen.
+        """
+        self.ensure_one()
+        journal = self.company_id.infinity_consumption_journal_id
+        if journal and self._infinity_is_contract_material():
             return journal
         return self.env['account.journal']
+
+    # --- The project on a contract-material entry ---------------------------
+    # The parts are issued from a Technical Report, and that report's
+    # project is what they were used on, so it is what their cost is
+    # charged to: the entry's expense line carries the project's analytic
+    # accounts - every plan the project has one in, the way Odoo takes them
+    # off a project anywhere else. The stock line does not: stock is stock
+    # whichever project it is waiting for.
+    #
+    # A return carries them too, on its own expense line, so that bringing
+    # a part back takes its cost off the project it was charged to.
+    #
+    # Not where the operation type has Analytic Costs ticked. Odoo then
+    # charges the project itself, from the transfer, and doing it here as
+    # well would charge it twice.
+
+    def _infinity_contract_project(self):
+        """The project this move's parts were issued for."""
+        self.ensure_one()
+        returned = self.origin_returned_move_id
+        line = self.infinity_spare_line_id or returned.infinity_spare_line_id
+        project = line.report_id.task_project_id
+        if project:
+            return project
+        field = self.env['infinity.technical.report']._picking_project_field()
+        if field:
+            return self.picking_id[field] or returned.picking_id[field]
+        return self.env['project.project']
+
+    def _infinity_contract_analytics(self):
+        """The analytic distribution for this move's entry, or nothing."""
+        self.ensure_one()
+        if not self._infinity_is_contract_material():
+            return {}
+        if 'analytic_costs' in self.picking_type_id._fields and self.picking_type_id.analytic_costs:
+            return {}
+        # read as superuser: whoever validates the transfer need not be
+        # able to open the report or the project's analytic accounts
+        project = self.sudo()._infinity_contract_project()
+        return project._get_analytic_distribution() if project else {}
+
+    def _get_account_move_line_vals(self):
+        vals_list = super()._get_account_move_line_vals()
+        distribution = self._infinity_contract_analytics()
+        if not distribution:
+            return vals_list
+        stock_account = self.product_id._get_product_accounts()['stock_valuation']
+        for vals in vals_list:
+            if vals.get('account_id') != stock_account.id and not vals.get('analytic_distribution'):
+                vals['analytic_distribution'] = dict(distribution)
+        return vals_list
 
     def _create_account_move(self):
         groups = defaultdict(lambda: self.env['stock.move'])
