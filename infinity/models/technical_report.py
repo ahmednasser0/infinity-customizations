@@ -1,7 +1,7 @@
 import math
 import unicodedata
 
-from lxml import etree, html as lxml_html
+from lxml import html as lxml_html
 from markupsafe import Markup
 
 from odoo import _, api, fields, models
@@ -397,8 +397,8 @@ class TechnicalReport(models.Model):
 
     # A Project Administrator edits a report in full: closed out or not,
     # with spare parts on a confirmed order or a validated transfer, and the
-    # two stamped times as well. Nobody else edits a Technical Report at
-    # all - see get_view below.
+    # two stamped times as well. Everyone else is locked out once the report
+    # is closed out - see infinity_report_locked below.
     infinity_project_admin = fields.Boolean(
         string='Project Administrator', compute='_compute_infinity_project_admin')
 
@@ -410,38 +410,64 @@ class TechnicalReport(models.Model):
     def _infinity_is_project_admin(self):
         return self.env.user.has_group('project.group_project_manager')
 
-    # --- The Technical Report is the Project Administrator's to edit ------
-    # Everyone else opens it read-only, closed out or not: every field, the
-    # spare part tables with them. The buttons still work - asking for a
-    # quotation, issuing materials, printing are not edits of the report.
-    # And what code writes as a visit goes on - Visit Start stamped when
-    # the task is started, the order followed - is not held up by it.
+    # --- Once closed out, the report is the Project Administrator's -------
+    # A Technical Report is filled in by whoever is on the visit, up to the
+    # save that gives it Done or In Complete - the Task Status is required,
+    # so that is its first save. From then on it is read-only to them,
+    # every field of it, the spare part tables too, and only a Project
+    # Administrator can change it. The buttons still work for everyone:
+    # asking for a quotation, issuing materials, printing are not edits of
+    # the report, and neither is what code writes as the visit goes on.
     #
-    # The form is shut the way Odoo shuts one to somebody with no right to
-    # write: edit="false" on it, set as the view is handed to each user.
-    # A save that comes any other way is refused at web_save.
+    # Every field on the form is given the lock as it is built, rather than
+    # each one by hand in the XML: a field added to the form later is then
+    # locked with the rest, instead of being the one left open.
+
+    infinity_report_locked = fields.Boolean(
+        string='Locked', compute='_compute_infinity_report_locked')
+
+    @api.depends('visit_closed')
+    @api.depends_context('uid')
+    def _compute_infinity_report_locked(self):
+        admin = self._infinity_is_project_admin()
+        for report in self:
+            report.infinity_report_locked = bool(report.visit_closed and not admin)
+
+    _INFINITY_LOCK_EXEMPT = {'infinity_report_locked', 'infinity_project_admin',
+                             'visit_closed'}
 
     @api.model
-    def get_view(self, view_id=None, view_type='form', **options):
-        result = super().get_view(view_id, view_type, **options)
-        if view_type != 'form' or self._infinity_is_project_admin():
-            return result
+    def _get_view(self, view_id=None, view_type='form', **options):
+        arch, view = super()._get_view(view_id, view_type, **options)
         report_form = self.env.ref(
             'infinity.infinity_technical_report_view_form_technical_report',
             raise_if_not_found=False)
-        if report_form and result.get('id') == report_form.id:
-            node = etree.fromstring(result['arch'])
-            node.set('edit', 'false')
-            node.set('delete', 'false')
-            result['arch'] = etree.tostring(node, encoding='unicode')
-        return result
+        if view_type != 'form' or not report_form or view.id != report_form.id:
+            return arch, view
+        for node in arch.xpath('//field[not(ancestor::field)]'):
+            if node.get('name') in self._INFINITY_LOCK_EXEMPT:
+                continue
+            current = (node.get('readonly') or '').strip()
+            if current in ('1', 'True', 'true'):
+                continue
+            node.set('readonly', '(%s) or infinity_report_locked' % current
+                     if current else 'infinity_report_locked')
+        return arch, view
 
     def _infinity_refuse_report_edit(self):
+        """No saving a closed-out Technical Report but as a Project
+        Administrator - for a save that does not come through the form."""
         if self._infinity_is_project_admin():
             return
-        if any(report.report_type == 'technical_report' for report in self):
+        closed = self.filtered(
+            lambda report: report.report_type == 'technical_report'
+            and report.visit_closed)
+        if closed:
             raise UserError(_(
-                'Only a Project Administrator can edit a Technical Report.'))
+                'This Technical Report was closed out as %(status)s and can '
+                'no longer be edited. Ask a Project Administrator to change it.',
+                status=dict(self._fields['task_status']._description_selection(
+                    self.env)).get(closed[0].task_status, '')))
 
     def web_save(self, vals, specification, next_id=None):
         if vals:
