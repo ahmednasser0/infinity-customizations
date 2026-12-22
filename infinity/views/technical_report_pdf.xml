@@ -29,6 +29,17 @@
         <template id="report_technical_report_document">
             <t t-set="company" t-value="res_company"/>
             <div class="page">
+                <!-- This report has no div.article, so Odoo hands the PDF
+                     engine the page on its own, without the <head> its
+                     other reports are wrapped in: no charset and none of
+                     the report fonts. Without a charset the engine reads
+                     the page as Latin-1, and every Arabic letter comes out
+                     as two or three accented ones. Said here, first thing,
+                     where the engine looks for it. -->
+                <meta charset="utf-8"/>
+                <!-- and the Arabic font, fetched from this server the way
+                     Odoo's own report assets are -->
+                <style t-out="'@font-face{font-family:Tajawal;src:url(%s/web/static/fonts/google/Tajawal/Tajawal-Regular.ttf)}' % doc.get_base_url()"/>
                 <style>
                     .inf-table {
                         width:100%; border-collapse:collapse; margin:0;
@@ -75,11 +86,10 @@
                     .inf-c { text-align:center; }
                     .inf-top { vertical-align:top; }
                     .inf-plain { border:none; }
-                    /* Lato, the report's own font, has no Arabic in it.
-                       Tajawal ships with Odoo and carries both scripts, so
-                       anything a person typed is printed in it, and any
-                       other Arabic on the page falls back to it. */
-                    .page { font-family:'Lato', 'Tajawal', 'DejaVu Sans', sans-serif; }
+                    /* Tajawal ships with Odoo (loaded above) and carries
+                       both scripts, so what a person typed - in Arabic,
+                       English or both - is printed in it. The rest of the
+                       page keeps the font it always had. */
                     .inf-free, .inf-free * {
                         font-family:'Tajawal', 'Lato', 'DejaVu Sans', sans-serif;
                     }
