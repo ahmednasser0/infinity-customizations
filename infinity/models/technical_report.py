@@ -1,7 +1,7 @@
 import math
 import unicodedata
 
-from lxml import html as lxml_html
+from lxml import etree, html as lxml_html
 from markupsafe import Markup
 
 from odoo import _, api, fields, models
@@ -397,7 +397,8 @@ class TechnicalReport(models.Model):
 
     # A Project Administrator edits a report in full: closed out or not,
     # with spare parts on a confirmed order or a validated transfer, and the
-    # two stamped times as well. Everyone else gets the locks above.
+    # two stamped times as well. Nobody else edits a Technical Report at
+    # all - see get_view below.
     infinity_project_admin = fields.Boolean(
         string='Project Administrator', compute='_compute_infinity_project_admin')
 
@@ -408,6 +409,49 @@ class TechnicalReport(models.Model):
     @api.model
     def _infinity_is_project_admin(self):
         return self.env.user.has_group('project.group_project_manager')
+
+    # --- The Technical Report is the Project Administrator's to edit ------
+    # Everyone else opens it read-only, closed out or not: every field, the
+    # spare part tables with them. The buttons still work - asking for a
+    # quotation, issuing materials, printing are not edits of the report.
+    # And what code writes as a visit goes on - Visit Start stamped when
+    # the task is started, the order followed - is not held up by it.
+    #
+    # The form is shut the way Odoo shuts one to somebody with no right to
+    # write: edit="false" on it, set as the view is handed to each user.
+    # A save that comes any other way is refused at web_save.
+
+    @api.model
+    def get_view(self, view_id=None, view_type='form', **options):
+        result = super().get_view(view_id, view_type, **options)
+        if view_type != 'form' or self._infinity_is_project_admin():
+            return result
+        report_form = self.env.ref(
+            'infinity.infinity_technical_report_view_form_technical_report',
+            raise_if_not_found=False)
+        if report_form and result.get('id') == report_form.id:
+            node = etree.fromstring(result['arch'])
+            node.set('edit', 'false')
+            node.set('delete', 'false')
+            result['arch'] = etree.tostring(node, encoding='unicode')
+        return result
+
+    def _infinity_refuse_report_edit(self):
+        if self._infinity_is_project_admin():
+            return
+        if any(report.report_type == 'technical_report' for report in self):
+            raise UserError(_(
+                'Only a Project Administrator can edit a Technical Report.'))
+
+    def web_save(self, vals, specification, next_id=None):
+        if vals:
+            self._infinity_refuse_report_edit()
+        return super().web_save(vals, specification, next_id=next_id)
+
+    def web_save_multi(self, vals_list, specification):
+        if any(vals_list):
+            self._infinity_refuse_report_edit()
+        return super().web_save_multi(vals_list, specification)
 
     def write(self, vals):
         """Close the visit out the first time a Task Status is given.
