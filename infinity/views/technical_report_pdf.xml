@@ -75,6 +75,15 @@
                     .inf-c { text-align:center; }
                     .inf-top { vertical-align:top; }
                     .inf-plain { border:none; }
+                    /* Lato, the report's own font, has no Arabic in it.
+                       Tajawal ships with Odoo and carries both scripts, so
+                       anything a person typed is printed in it, and any
+                       other Arabic on the page falls back to it. */
+                    .page { font-family:'Lato', 'Tajawal', 'DejaVu Sans', sans-serif; }
+                    .inf-free, .inf-free * {
+                        font-family:'Tajawal', 'Lato', 'DejaVu Sans', sans-serif;
+                    }
+                    .inf-free p { margin:0 0 2pt 0; }
                 </style>
 
                 <!-- the head of the page: mark, title, and where to find us -->
@@ -241,7 +250,7 @@
                     <tr style="height:17.6pt;"><td class="inf-band">Technical Diagnosis / Repair Work Details</td></tr>
                 </table>
                 <table class="inf-table">
-                    <tr><td class="inf-top" style="height:70pt;"><div t-field="doc.technical_diagnosis"></div></td></tr>
+                    <tr><td class="inf-top inf-free" style="height:70pt;"><div t-out="doc._infinity_print_html('technical_diagnosis')"></div></td></tr>
                 </table>
                 <table class="inf-table">
                     <tr style="height:18.4pt;">
@@ -261,33 +270,30 @@
                         <td class="inf-plain" style="width:49.5%; padding:0;">
                             <table class="inf-table">
                                 <colgroup>
-                                    <col style="width:22%;"/>
-                                    <col style="width:38%;"/>
-                                    <col style="width:16%;"/>
                                     <col style="width:24%;"/>
+                                    <col style="width:54%;"/>
+                                    <col style="width:22%;"/>
                                 </colgroup>
                                 <tr style="height:14.4pt;">
-                                    <td class="inf-head" colspan="4">Spare Parts Requested</td>
+                                    <td class="inf-head" colspan="3">Spare Parts Requested</td>
                                 </tr>
                                 <tr style="height:14.4pt;">
                                     <td class="inf-head inf-tight" style="font-size:11pt;">P/N</td>
                                     <td class="inf-head" style="font-size:11pt; white-space:nowrap;">Description</td>
-                                    <td class="inf-head inf-tight" style="font-size:11pt;">UOM</td>
                                     <td class="inf-head" style="font-size:11pt;">Qty</td>
                                 </tr>
                                 <tr t-foreach="doc.spare_requested_ids" t-as="part" style="height:18.9pt;">
                                     <td class="inf-tight inf-c"><span t-esc="part.product_id.default_code"></span></td>
-                                    <td><span t-field="part.description"></span></td>
-                                    <td class="inf-c inf-tight"><span t-esc="part.uom_id.name"></span></td>
+                                    <td class="inf-free"><span t-field="part.description"></span></td>
                                     <td class="inf-c" style="white-space:nowrap;"><span t-field="part.qty"></span></td>
                                 </tr>
                                 <!-- lines to write on where the report
                                      carries none, the way the form has them -->
                                 <t t-if="not doc.spare_requested_ids">
-                                    <tr style="height:18.9pt;"><td></td><td></td><td></td><td></td></tr>
-                                    <tr style="height:18.9pt;"><td></td><td></td><td></td><td></td></tr>
-                                    <tr style="height:18.9pt;"><td></td><td></td><td></td><td></td></tr>
-                                    <tr style="height:18.9pt;"><td></td><td></td><td></td><td></td></tr>
+                                    <tr style="height:18.9pt;"><td></td><td></td><td></td></tr>
+                                    <tr style="height:18.9pt;"><td></td><td></td><td></td></tr>
+                                    <tr style="height:18.9pt;"><td></td><td></td><td></td></tr>
+                                    <tr style="height:18.9pt;"><td></td><td></td><td></td></tr>
                                 </t>
                             </table>
                         </td>
@@ -295,34 +301,31 @@
                         <td class="inf-plain" style="width:49.5%; padding:0;">
                             <table class="inf-table">
                                 <colgroup>
-                                    <col style="width:18%;"/>
-                                    <col style="width:28%;"/>
-                                    <col style="width:14%;"/>
                                     <col style="width:21%;"/>
+                                    <col style="width:38%;"/>
+                                    <col style="width:22%;"/>
                                     <col style="width:19%;"/>
                                 </colgroup>
                                 <tr style="height:14.4pt;">
-                                    <td class="inf-head" colspan="5">Spare Parts Installed</td>
+                                    <td class="inf-head" colspan="4">Spare Parts Installed</td>
                                 </tr>
                                 <tr style="height:14.4pt;">
                                     <td class="inf-head inf-tight" style="font-size:11pt;">P/N</td>
                                     <td class="inf-head" style="font-size:11pt; white-space:nowrap;">Description</td>
-                                    <td class="inf-head inf-tight" style="font-size:11pt;">UOM</td>
                                     <td class="inf-head inf-tight" style="font-size:11pt;">Source</td>
                                     <td class="inf-head" style="font-size:11pt;">Qty</td>
                                 </tr>
                                 <tr t-foreach="doc.spare_installed_ids" t-as="part" style="height:18.9pt;">
                                     <td class="inf-tight inf-c"><span t-esc="part.product_id.default_code"></span></td>
-                                    <td><span t-field="part.description"></span></td>
-                                    <td class="inf-c inf-tight"><span t-esc="part.uom_id.name"></span></td>
+                                    <td class="inf-free"><span t-field="part.description"></span></td>
                                     <td class="inf-c inf-tight"><span t-field="part.part_source"></span></td>
                                     <td class="inf-c" style="white-space:nowrap;"><span t-field="part.qty"></span></td>
                                 </tr>
                                 <t t-if="not doc.spare_installed_ids">
-                                    <tr style="height:18.9pt;"><td></td><td></td><td></td><td></td><td></td></tr>
-                                    <tr style="height:18.9pt;"><td></td><td></td><td></td><td></td><td></td></tr>
-                                    <tr style="height:18.9pt;"><td></td><td></td><td></td><td></td><td></td></tr>
-                                    <tr style="height:18.9pt;"><td></td><td></td><td></td><td></td><td></td></tr>
+                                    <tr style="height:18.9pt;"><td></td><td></td><td></td><td></td></tr>
+                                    <tr style="height:18.9pt;"><td></td><td></td><td></td><td></td></tr>
+                                    <tr style="height:18.9pt;"><td></td><td></td><td></td><td></td></tr>
+                                    <tr style="height:18.9pt;"><td></td><td></td><td></td><td></td></tr>
                                 </t>
                             </table>
                         </td>
@@ -334,7 +337,7 @@
                         <td class="inf-head" style="width:23.2%;">FSE Name</td>
                         <td class="inf-top" style="width:27.1%;"><span t-esc="doc.task_hard_dispatch_id.name"></span></td>
                         <td class="inf-head" rowspan="2" style="width:20.6%;">Customer Comments</td>
-                        <td class="inf-top" rowspan="2"><span t-field="doc.customer_comments"></span></td>
+                        <td class="inf-top inf-free" rowspan="2"><div t-out="doc._infinity_print_text('customer_comments')"></div></td>
                     </tr>
                     <tr style="height:24pt;">
                         <td class="inf-head">FSE Accompany</td>

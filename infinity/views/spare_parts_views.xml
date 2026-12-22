@@ -16,9 +16,8 @@
                          validated transfer, is closed: read by the three
                          below. -->
                     <field name="infinity_locked" column_invisible="1"/>
-                    <field name="product_id" width="26%" readonly="infinity_locked"/>
-                    <field name="description" readonly="1" width="32%"/>
-                    <field name="uom_id" readonly="1" width="12%"/>
+                    <field name="product_id" width="30%" readonly="infinity_locked"/>
+                    <field name="description" readonly="1" width="40%"/>
                     <field name="qty" width="16%" readonly="infinity_locked"/>
                     <!-- Ticked, the part is charged for and goes on the
                          quotation. Unticked, it is consumed under the
@@ -56,14 +55,15 @@
             <field name="name">infinity.technical.report.spare.installed.list</field>
             <field name="model">infinity.technical.report.spare.installed</field>
             <field name="arch" type="xml">
-                <!-- Five columns in half a sheet: the numbers and the unit
+                <!-- Four columns in half a sheet: the number and the source
                      are short and are kept short, so the part number and its
-                     description keep most of the room. -->
+                     description keep most of the room. No unit: every part
+                     here is counted in units, and the column said so on
+                     every line. -->
                 <list editable="bottom">
-                    <field name="product_id" width="26%"/>
-                    <field name="description" readonly="1" width="30%"/>
-                    <field name="uom_id" readonly="1" width="14%"/>
-                    <field name="qty" width="12%"/>
+                    <field name="product_id" width="30%"/>
+                    <field name="description" readonly="1" width="38%"/>
+                    <field name="qty" width="14%"/>
                     <field name="part_source" width="18%"/>
                 </list>
             </field>

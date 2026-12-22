@@ -1,7 +1,44 @@
+import unicodedata
+
+from lxml import html as lxml_html
+from markupsafe import Markup
+
 from odoo import _, api, fields, models
 from odoo.exceptions import UserError
 from odoo.tools import clean_context
 
+
+
+# --- Arabic and English in one printed field --------------------------------
+# A report is printed left to right, and a line of Arabic laid out that way
+# comes out with its words in the wrong order, or not at all where the
+# font has no Arabic in it. So each paragraph is given its own direction,
+# taken from its first letter the way a person reading it would: a line
+# that starts in Arabic runs right to left and sits on the right, one that
+# starts in English runs left to right and sits on the left, and the two
+# can follow each other in the same field.
+
+_BLOCK_TAGS = {'p', 'div', 'ul', 'ol', 'li', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
+               'blockquote', 'pre', 'td', 'th'}
+
+
+def _text_direction(text):
+    """'rtl' or 'ltr' from the first letter of `text`, None without one."""
+    for char in text or '':
+        kind = unicodedata.bidirectional(char)
+        if kind in ('R', 'AL'):
+            return 'rtl'
+        if kind == 'L':
+            return 'ltr'
+    return None
+
+
+def _set_direction(element, direction):
+    element.set('dir', direction)
+    style = (element.get('style') or '').strip().rstrip(';')
+    if 'text-align' not in style:
+        align = 'text-align:%s' % ('right' if direction == 'rtl' else 'left')
+        element.set('style', '%s; %s' % (style, align) if style else align)
 
 class TechnicalReport(models.Model):
     _name = 'infinity.technical.report'
@@ -1381,6 +1418,40 @@ class TechnicalReport(models.Model):
     customer_signature = fields.Binary(string='Customer Signature', attachment=True)
     customer_comments = fields.Text(string='Customer Comments')
 
+    def _infinity_print_text(self, field_name):
+        """A plain-text field ready for the PDF, a paragraph per line, each
+        running in the direction of its own first letter."""
+        self.ensure_one()
+        lines = []
+        for line in (self[field_name] or '').splitlines():
+            direction = _text_direction(line) or 'ltr'
+            lines.append(Markup('<div dir="%s" style="text-align:%s;">%s</div>') % (
+                direction, 'right' if direction == 'rtl' else 'left',
+                line if line.strip() else Markup('&#160;')))
+        return Markup('').join(lines)
+
+    def _infinity_print_html(self, field_name):
+        """A rich-text field ready for the PDF: every paragraph, list item
+        and cell set to run in the direction of its own first letter.
+        Left alone wherever somebody already chose a direction in the
+        editor."""
+        self.ensure_one()
+        content = self[field_name]
+        if not content:
+            return Markup('')
+        root = lxml_html.fragment_fromstring(str(content), create_parent='div')
+        direction = _text_direction(root.text_content())
+        if not direction:
+            return Markup('')
+        _set_direction(root, direction)
+        for element in root.iter():
+            if element is root or element.tag not in _BLOCK_TAGS or element.get('dir'):
+                continue
+            own = _text_direction(element.text_content())
+            if own:
+                _set_direction(element, own)
+        return Markup(lxml_html.tostring(root, encoding='unicode'))
+
     def _last_serial_counter(self, engineer, year):
         """The highest number this engineer has been given this year.
 
@@ -1496,10 +1567,12 @@ class TechnicalReport(models.Model):
             if chosen and chosen.partner_id.commercial_partner_id == partner.commercial_partner_id:
                 record.agreement_sale_order_id = chosen
             else:
-                record.agreement_sale_order_id = record._find_sale_order()
+                record.agreement_sale_order_id = record._agreement_default_order()
 
-    # The orders that may be picked above: confirmed, for this task's project
-    # and customer. Worked out here rather than as a domain on the field,
+    # The orders that may be picked above: the quotations and the confirmed
+    # orders for this task's project and customer. Quotations too, because
+    # the project and its site survey come before the sale - the machine is
+    # being quoted for while its Agreement is already being looked at. Worked out here rather than as a domain on the field,
     # because the field linking an order to a project is not always stored
     # and a domain cannot search one that isn't.
     agreement_allowed_order_ids = fields.Many2many(
@@ -1512,8 +1585,28 @@ class TechnicalReport(models.Model):
         for record in self:
             record.agreement_allowed_order_ids = record._allowed_sale_orders()
 
+    def _agreement_default_order(self):
+        """The order an Agreement starts on, before anybody picks one.
+
+        The task's project's order where that is one the Agreement may
+        show. Otherwise the best of those it may: a confirmed order before
+        a quotation, the newest first.
+        """
+        self.ensure_one()
+        found = self._find_sale_order()
+        allowed = self._allowed_sale_orders()
+        if not allowed or found in allowed:
+            return found
+        return allowed[:1]
+
     def _allowed_sale_orders(self):
-        """Confirmed orders for this task's project and customer."""
+        """Quotations and confirmed orders for this task's project and
+        customer.
+
+        Not the quotations a visit raised for its spare parts: those are
+        orders for parts, not for the machine, and carry no contract.
+        Cancelled ones neither - nobody is buying anything there.
+        """
         self.ensure_one()
         SaleOrder = self.env['sale.order']
         project = self.task_id.project_id
@@ -1522,7 +1615,8 @@ class TechnicalReport(models.Model):
             return SaleOrder
 
         domain = [
-            ('state', 'in', ('sale', 'done')),
+            ('state', 'in', ('draft', 'sent', 'sale', 'done')),
+            ('infinity_technical_report_id', '=', False),
             # the company and everyone under it - an order raised for a
             # contact belongs to the same customer as one raised for the firm
             ('partner_id', 'child_of', partner.commercial_partner_id.id),
@@ -1534,16 +1628,89 @@ class TechnicalReport(models.Model):
             if field is not None and field.store:
                 orders = SaleOrder.search(domain + [(field_name, '=', project.id)])
                 if orders:
-                    return orders
+                    return self._confirmed_first(orders)
 
-        # b) otherwise read it per order, over the confirmed ones only
+        # b) otherwise read it per order, over the allowed ones only
         matching = SaleOrder
         for order in SaleOrder.search(domain):
             for field_name in ('project_id', 'project_ids'):
                 if field_name in order._fields and project in order[field_name]:
                     matching |= order
                     break
-        return matching
+        return self._confirmed_first(matching)
+
+    @staticmethod
+    def _confirmed_first(orders):
+        """Confirmed orders before quotations, the newest first in each.
+
+        Whatever reads these orders one after another for an answer - the
+        machine's serial, say - asks the sold machine before the one only
+        being quoted for."""
+        return orders.sorted(
+            lambda order: (order.state in ('sale', 'done'), order.id),
+            reverse=True)
+    # --- The Sales Kit on the Agreement --------------------------------------
+    # What the machine was sold as: every kit on the chosen order, with the
+    # components its Bill of Materials builds it from and how many of each
+    # this order takes. The Engine is marked and carries the serial the
+    # order chose for it. Nothing at all where the order holds no kit.
+    #
+    # Written out as a table rather than linked as records: the people
+    # reading an Agreement are not all allowed into Manufacturing, and a
+    # list of Bill of Materials lines would refuse to open for them.
+    agreement_kit_details = fields.Html(
+        string='Sales Kit', compute='_compute_agreement_kit_details',
+        sanitize=False)
+
+    @api.depends('agreement_sale_order_id',
+                 'agreement_sale_order_id.order_line.product_id',
+                 'agreement_sale_order_id.order_line.product_uom_qty',
+                 'agreement_sale_order_id.order_line.machine_lot_id')
+    def _compute_agreement_kit_details(self):
+        Bom = self.env['mrp.bom'].sudo()
+        for record in self:
+            order = record._agreement_order().sudo()
+            rows = []
+            for line in order.order_line:
+                product = line.product_id
+                if not product:
+                    continue
+                bom = Bom._bom_find(product, company_id=order.company_id.id,
+                                    bom_type='phantom').get(product)
+                if not bom or not bom.bom_line_ids:
+                    continue
+                rows.append(Markup(
+                    '<tr class="table-active"><td colspan="3"><strong>%s</strong></td>'
+                    '<td class="text-end"><strong>%s</strong></td></tr>'
+                ) % (product.display_name, record._infinity_qty(line.product_uom_qty)))
+                per_kit = (line.product_uom_qty / bom.product_qty) if bom.product_qty else 0
+                for component in bom.bom_line_ids:
+                    engine = ''
+                    if component.engine:
+                        engine = Markup('<span class="badge text-bg-success">%s</span>') % _('Engine')
+                        if line.machine_lot_id:
+                            engine += Markup(' %s') % line.machine_lot_id.name
+                    rows.append(Markup(
+                        '<tr><td>%s</td><td>%s</td><td>%s</td>'
+                        '<td class="text-end">%s</td></tr>'
+                    ) % (component.product_id.default_code or '',
+                         component.product_id.name or '', engine,
+                         record._infinity_qty(component.product_qty * per_kit)))
+            if not rows:
+                record.agreement_kit_details = False
+                continue
+            head = Markup(
+                '<table class="table table-sm table-bordered mb-0"><thead><tr>'
+                '<th style="width:20%%">%s</th><th>%s</th><th style="width:22%%"></th>'
+                '<th class="text-end" style="width:12%%">%s</th></tr></thead><tbody>'
+            ) % (_('P/N'), _('Component'), _('Qty'))
+            record.agreement_kit_details = head + Markup('').join(rows) + Markup('</tbody></table>')
+
+    @staticmethod
+    def _infinity_qty(quantity):
+        """A quantity as it is read: 2, not 2.0; 1.5 stays 1.5."""
+        return ('%.3f' % quantity).rstrip('0').rstrip('.') or '0'
+
     agreement_service_contract_id = fields.Many2one(
         'infinity.service.contract', string='SLA Sub Type', compute='_compute_agreement', readonly=True)
     agreement_full_name = fields.Selection([

@@ -21,6 +21,20 @@
                 <xpath expr="//field[@name='bom_line_ids']" position="before">
                     <field name="engine_memo" invisible="1"/>
                 </xpath>
+                <!-- A kit with no Engine names no machine. Shown while it
+                     is so, and the save still goes through - see
+                     _infinity_warn_engine_missing for the message after it. -->
+                <xpath expr="//div[@name='button_box']" position="after">
+                    <field name="infinity_engine_missing" invisible="1"/>
+                    <div class="alert alert-warning" role="alert"
+                         invisible="not infinity_engine_missing">
+                        <strong>No Engine ticked.</strong>
+                        None of this kit's components is ticked Engine, so a
+                        Sales Order for it will have no machine serial and the
+                        contract no Machine Model or Manufacturer. Tick the
+                        component that is the machine itself.
+                    </div>
+                </xpath>
             </field>
         </record>
 
