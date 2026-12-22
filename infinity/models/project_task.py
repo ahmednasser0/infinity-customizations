@@ -7,7 +7,7 @@ class ProjectTask(models.Model):
     def web_save(self, vals, specification, next_id=None):
         """Hold the Timesheets tab to the rule account.analytic.line keeps:
         time once saved is changed only by the task's dispatcher or a
-        Project Administrator. New lines go through - anybody logs time.
+        Technical Report Administrator. New lines go through - anybody logs time.
 
         Only the rows this save changes or removes are looked at, so a save
         that moves nothing logged is not stopped by it.

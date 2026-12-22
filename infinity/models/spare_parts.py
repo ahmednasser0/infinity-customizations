@@ -207,8 +207,8 @@ class SpareRequested(models.Model):
 
     @api.depends_context('uid')
     def _compute_infinity_locked(self):
-        # a Project Administrator edits the report in full, these lines too
-        if self.env['infinity.technical.report']._infinity_is_project_admin():
+        # a Technical Report Administrator edits the report in full, these lines too
+        if self.env['infinity.technical.report']._infinity_is_report_admin():
             self.infinity_locked = False
             return
         closed = self._infinity_closed_by()
@@ -222,8 +222,8 @@ class SpareRequested(models.Model):
         other way in, and for the row deleted from the list, which Odoo
         offers on every row regardless.
         """
-        if self.env['infinity.technical.report']._infinity_is_project_admin():
-            # A Project Administrator may. The order or the transfer is not
+        if self.env['infinity.technical.report']._infinity_is_report_admin():
+            # A Technical Report Administrator may. The order or the transfer is not
             # touched by it: a confirmed order and a validated transfer take
             # nothing more from the report, so only the report changes.
             return

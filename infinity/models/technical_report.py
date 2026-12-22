@@ -395,22 +395,22 @@ class TechnicalReport(models.Model):
     # with a status - not while it is still being filled in.
     visit_closed = fields.Boolean(string='Closed Out', readonly=True, copy=False)
 
-    # A Project Administrator edits a report in full: closed out or not,
+    # A Technical Report Administrator edits a report in full: closed out or not,
     # with spare parts on a confirmed order or a validated transfer, and the
     # two stamped times as well. Everyone else is locked out once the report
     # is closed out - see infinity_report_locked below.
-    infinity_project_admin = fields.Boolean(
-        string='Project Administrator', compute='_compute_infinity_project_admin')
+    infinity_report_admin = fields.Boolean(
+        string='Technical Report Administrator', compute='_compute_infinity_report_admin')
 
     @api.depends_context('uid')
-    def _compute_infinity_project_admin(self):
-        self.infinity_project_admin = self._infinity_is_project_admin()
+    def _compute_infinity_report_admin(self):
+        self.infinity_report_admin = self._infinity_is_report_admin()
 
     @api.model
-    def _infinity_is_project_admin(self):
-        return self.env.user.has_group('project.group_project_manager')
+    def _infinity_is_report_admin(self):
+        return self.env.user.has_group('infinity.group_technical_report_admin')
 
-    # --- Once closed out, the report is the Project Administrator's -------
+    # --- Once closed out, the report is the Technical Report Administrator's -------
     # A Technical Report is filled in by whoever is on the visit, up to the
     # save that gives it Done or In Complete - the Task Status is required,
     # so that is its first save. From then on it is read-only to them,
@@ -429,7 +429,7 @@ class TechnicalReport(models.Model):
     @api.depends('visit_closed')
     @api.depends_context('uid')
     def _compute_infinity_report_locked(self):
-        admin = self._infinity_is_project_admin()
+        admin = self._infinity_is_report_admin()
         for report in self:
             report.infinity_report_locked = bool(report.visit_closed and not admin)
 
@@ -438,7 +438,7 @@ class TechnicalReport(models.Model):
     # Each requested line keeps its own lock all the same - one on a
     # confirmed order or a validated transfer cannot be changed.
     _INFINITY_OPEN_AFTER_CLOSE = {'spare_requested_ids', 'spare_installed_ids'}
-    _INFINITY_LOCK_EXEMPT = {'infinity_report_locked', 'infinity_project_admin',
+    _INFINITY_LOCK_EXEMPT = {'infinity_report_locked', 'infinity_report_admin',
                              'visit_closed'} | _INFINITY_OPEN_AFTER_CLOSE
 
     @api.model
@@ -462,7 +462,7 @@ class TechnicalReport(models.Model):
     def _infinity_refuse_report_edit(self):
         """No saving a closed-out Technical Report but as a Project
         Administrator - for a save that does not come through the form."""
-        if self._infinity_is_project_admin():
+        if self._infinity_is_report_admin():
             return
         closed = self.filtered(
             lambda report: report.report_type == 'technical_report'
@@ -470,7 +470,7 @@ class TechnicalReport(models.Model):
         if closed:
             raise UserError(_(
                 'This Technical Report was closed out as %(status)s and can '
-                'no longer be edited. Ask a Project Administrator to change it.',
+                'no longer be edited. Ask a Technical Report Administrator to change it.',
                 status=dict(self._fields['task_status']._description_selection(
                     self.env)).get(closed[0].task_status, '')))
 
