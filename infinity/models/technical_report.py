@@ -1068,6 +1068,9 @@ class TechnicalReport(models.Model):
                     'location_id': source.id,
                     'location_dest_id': destination.id,
                     'infinity_spare_line_id': line.id,
+                    'description_picking': self._infinity_from_report(
+                        line.product_id._get_picking_description(picking_type)
+                        or line.product_id.display_name),
                 })
                 for line in lines
             ],
@@ -1119,6 +1122,9 @@ class TechnicalReport(models.Model):
             'location_dest_id': picking.location_dest_id.id,
             'picking_id': picking.id,
             'infinity_spare_line_id': line.id,
+            'description_picking': self._infinity_from_report(
+                line.product_id._get_picking_description(picking.picking_type_id)
+                or line.product_id.display_name),
         } for line in lines])
         if confirm:
             # Somebody has already marked the transfer to do. A move added
@@ -1310,6 +1316,15 @@ class TechnicalReport(models.Model):
         else:
             self._infinity_quote_new(lines)
 
+    def _infinity_from_report(self, description):
+        """`description`, with the report it came from written under it -
+        so a quotation line or a transfer line says where it was asked
+        for, wherever it is read: on the order, the transfer, the slip."""
+        self.ensure_one()
+        note = _('From Technical Report %s',
+                 self.serial_number or self.task_name or self.name or '').strip()
+        return '%s\n%s' % (description, note) if description else note
+
     def _infinity_quote_values(self, line):
         """A quotation line for this requested part."""
         return {
@@ -1319,7 +1334,8 @@ class TechnicalReport(models.Model):
             # Report' appearing in it, which was in fact the default_name
             # leaking in - see _infinity_env, where that is now cleared at
             # the source. It is kept because it is still the right value.
-            'name': line.product_id.get_product_multiline_description_sale(),
+            'name': self._infinity_from_report(
+                line.product_id.get_product_multiline_description_sale()),
             # The quantity as the engineer wrote it, including a zero. A
             # quantity nobody asked for is not a detail to invent on their
             # behalf.
@@ -1430,8 +1446,8 @@ class TechnicalReport(models.Model):
                 continue
             quoted.write({
                 'product_id': line.product_id.id,
-                'name': line.product_id
-                        .get_product_multiline_description_sale(),
+                'name': self._infinity_from_report(
+                    line.product_id.get_product_multiline_description_sale()),
                 'product_uom_qty': line.qty,
             })
         self._infinity_quote_pending(pending)
