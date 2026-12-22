@@ -1,10 +1,11 @@
+import math
 import unicodedata
 
 from lxml import html as lxml_html
 from markupsafe import Markup
 
 from odoo import _, api, fields, models
-from odoo.exceptions import UserError
+from odoo.exceptions import UserError, ValidationError
 from odoo.tools import clean_context
 
 
@@ -394,6 +395,20 @@ class TechnicalReport(models.Model):
     # with a status - not while it is still being filled in.
     visit_closed = fields.Boolean(string='Closed Out', readonly=True, copy=False)
 
+    # A Project Administrator edits a report in full: closed out or not,
+    # with spare parts on a confirmed order or a validated transfer, and the
+    # two stamped times as well. Everyone else gets the locks above.
+    infinity_project_admin = fields.Boolean(
+        string='Project Administrator', compute='_compute_infinity_project_admin')
+
+    @api.depends_context('uid')
+    def _compute_infinity_project_admin(self):
+        self.infinity_project_admin = self._infinity_is_project_admin()
+
+    @api.model
+    def _infinity_is_project_admin(self):
+        return self.env.user.has_group('project.group_project_manager')
+
     def write(self, vals):
         """Close the visit out the first time a Task Status is given.
 
@@ -417,7 +432,129 @@ class TechnicalReport(models.Model):
         # first save after the upgrade should settle that too.
         super(TechnicalReport, self.filtered(
             lambda report: not report.visit_closed)).write({'visit_closed': True})
+        # Done or In Complete, the visit is over: whatever timer is still
+        # running on its task stops, and the time goes onto the timesheet.
+        self._infinity_stop_task_timers()
         return result
+
+    # --- The task's timer, stopped with the visit ---------------------------
+    # The timer belongs to Enterprise (timer, timesheet_grid), whose code
+    # this module cannot read, so its stop button is not called from here:
+    # that button opens a dialog to confirm the time, and a dialog is no use
+    # inside a save. The timer records themselves are what is read - when
+    # each one started, and when it was paused - and the time they measured
+    # is logged the way the stop button would: rounded by the Timesheets
+    # settings, under the person who ran the timer.
+    #
+    # Every running timer on the task is stopped, whoever started it: the
+    # visit is over for all of them. A timer can run on the task itself, or
+    # on one of its timesheet lines; the first gets a new line, the second
+    # has its time added to the line it ran on.
+
+    def _infinity_stop_task_timers(self):
+        if 'timer.timer' not in self.env:
+            return
+        Timer = self.env['timer.timer'].sudo()
+        # read by name from a model this module cannot see the code of: a
+        # timer that does not have them is left alone, not failed on
+        if not {'timer_start', 'timer_pause', 'res_model', 'res_id',
+                'user_id'} <= set(Timer._fields):
+            return
+        for report in self:
+            task = report.task_id.sudo()
+            if not task:
+                continue
+            line_ids = task.timesheet_ids.ids
+            timers = Timer.search([
+                ('timer_start', '!=', False),
+                '|',
+                '&', ('res_model', '=', 'project.task'), ('res_id', '=', task.id),
+                '&', ('res_model', '=', 'account.analytic.line'), ('res_id', 'in', line_ids),
+            ])
+            logged = []
+            for timer in timers:
+                user = timer.user_id
+                try:
+                    with self.env.cr.savepoint():
+                        hours = report._infinity_log_timer(timer, task)
+                        timer.unlink()
+                except (UserError, ValidationError) as error:
+                    # Left running, so the time is not lost: whoever ran it
+                    # stops it by hand once the reason below is dealt with.
+                    logged.append((user, None, str(error)))
+                    continue
+                logged.append((user, hours, None))
+            if logged:
+                task.message_post(body=report._infinity_timer_note(logged))
+
+    def _infinity_log_timer(self, timer, task):
+        """Put the time `timer` measured onto `task`'s timesheet, as the
+        person who ran it. The hours logged."""
+        hours = self._infinity_timer_hours(timer, task)
+        if not hours:
+            return hours
+        Line = self.env['account.analytic.line'].sudo()
+        if timer.res_model == 'account.analytic.line':
+            line = Line.browse(timer.res_id).exists()
+            if line:
+                line.unit_amount += hours
+                return hours
+        Employee = self.env['hr.employee'].sudo()
+        employee = (
+            Employee.search([('user_id', '=', timer.user_id.id),
+                             ('company_id', '=', task.company_id.id)], limit=1)
+            or Employee.search([('user_id', '=', timer.user_id.id)], limit=1))
+        if not employee:
+            raise UserError(_('%s has no employee to log the time under.', timer.user_id.name))
+        status = dict(self._fields['task_status']._description_selection(self.env))
+        Line.create({
+            'task_id': task.id,
+            'project_id': task.project_id.id,
+            'employee_id': employee.id,
+            'unit_amount': hours,
+            'date': fields.Date.context_today(self),
+            'name': _('%(report)s: %(status)s',
+                      report=self.serial_number or self.name or _('Technical Report'),
+                      status=status.get(self.task_status, '')),
+        })
+        return hours
+
+    def _infinity_timer_hours(self, timer, task):
+        """The hours a timer measured, rounded as the stop button rounds."""
+        now = fields.Datetime.now()
+        start = timer.timer_start
+        if timer.timer_pause:
+            # the time it has been paused for does not count
+            start += now - timer.timer_pause
+        minutes = max((now - start).total_seconds() / 60, 0)
+        if hasattr(task, '_get_rounded_hours'):
+            return task._get_rounded_hours(minutes)
+        params = self.env['ir.config_parameter'].sudo()
+        minimum = int(params.get_param('timesheet_grid.timesheet_min_duration', 0) or 0)
+        rounding = int(params.get_param('timesheet_grid.timesheet_rounding', 0) or 0)
+        minutes = max(minimum, minutes)
+        if rounding and minutes % rounding:
+            minutes = math.ceil(minutes / rounding) * rounding
+        return minutes / 60
+
+    def _infinity_timer_note(self, logged):
+        """What the task's chatter is told about the timers stopped."""
+        rows = []
+        for user, hours, problem in logged:
+            if problem:
+                rows.append(Markup('<li>%s</li>') % _(
+                    '%(user)s: the timer is still running - its time could '
+                    'not be logged: %(problem)s', user=user.name, problem=problem))
+            else:
+                rows.append(Markup('<li>%s</li>') % _(
+                    '%(user)s: timer stopped, %(time)s logged', user=user.name,
+                    time='%d:%02d' % divmod(round(hours * 60), 60)))
+        status = dict(self._fields['task_status']._description_selection(self.env))
+        return Markup('<p>%s</p><ul>%s</ul>') % (
+            _('Technical Report %(report)s was closed out as %(status)s:',
+              report=self.serial_number or self.name or '',
+              status=status.get(self.task_status, '')),
+            Markup('').join(rows))
 
     # --- Serial Number ----------------------------------------------------
     # One running number per engineer - their name and how many reports they

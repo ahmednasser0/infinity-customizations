@@ -1,4 +1,10 @@
-from odoo import api, fields, models
+from odoo import _, api, fields, models
+from odoo.exceptions import UserError
+
+# What makes up a logged time. Changing any of these on a line that was
+# already saved is changing the time somebody logged.
+_INFINITY_LOCKED_FIELDS = ('date', 'unit_amount', 'name', 'employee_id',
+                           'task_id', 'project_id')
 
 
 class AccountAnalyticLine(models.Model):
@@ -78,3 +84,71 @@ class AccountAnalyticLine(models.Model):
             ('task_id.project_id', '=', self.project_id.id),
         ])
         return agreements.filtered('agreement_service_contract_id')[:1]
+
+    # --- Time once saved is the dispatcher's to change ----------------------
+    # Anybody may log time on a task. What they may not do is change time
+    # that was logged and saved before - theirs or anyone else's: hours,
+    # date, description, who or what it was for, or delete it. That is for
+    # the task's Dispatcher, or a Project Administrator, and whoever else
+    # tries is told to ask the dispatcher.
+    #
+    # Held at the screens' own save - the form, the list, the task's
+    # Timesheets tab, the grid - rather than on every write, because Odoo
+    # itself writes to saved lines all the time: the timer adding the time
+    # it measured, the cost being worked out, validation, the TS-LABOR
+    # rules. Those are not a person changing a time, and must go through.
+    # Deleting is held everywhere: nothing of Odoo's own deletes logged time.
+
+    def _infinity_may_change_saved(self):
+        """Whether the current user may change these saved lines."""
+        user = self.env.user
+        if self.env.su or user.has_group('project.group_project_manager'):
+            return True
+        return all(user in line.task_id.user_ids for line in self)
+
+    def _infinity_refuse_saved_change(self):
+        """Refuse to change lines that were saved before this request -
+        unless the user is their task's dispatcher or a Project
+        Administrator."""
+        saved = self.filtered(
+            lambda line: line.id and line.create_date
+            and line.create_date != self.env.cr.now())
+        if not saved or saved._infinity_may_change_saved():
+            return
+        dispatchers = saved.task_id.user_ids
+        raise UserError(_(
+            'This time was already logged and saved, so it cannot be changed '
+            'or deleted here. Contact the dispatcher of the task to correct '
+            'it: %(dispatchers)s.',
+            dispatchers=', '.join(dispatchers.mapped('name'))
+            or _('the task has no dispatcher - ask a Project Administrator')))
+
+    def write(self, vals):
+        if self.env.context.get('infinity_user_edit') and any(
+                name in vals for name in _INFINITY_LOCKED_FIELDS):
+            self._infinity_refuse_saved_change()
+        return super().write(vals)
+
+    def unlink(self):
+        # a line with no time on it - a timer started and thrown away -
+        # holds nothing anybody logged
+        self.filtered('unit_amount')._infinity_refuse_saved_change()
+        return super().unlink()
+
+    def web_save(self, vals, specification, next_id=None):
+        return super(AccountAnalyticLine, self.with_context(
+            infinity_user_edit=True)).web_save(vals, specification, next_id=next_id)
+
+    def web_save_multi(self, vals_list, specification):
+        return super(AccountAnalyticLine, self.with_context(
+            infinity_user_edit=True)).web_save_multi(vals_list, specification)
+
+    def grid_update_cell(self, *args, **kwargs):
+        """Lowering a cell in the timesheet grid takes time off what was
+        logged, which is the dispatcher's to do. Raising it logs more, which
+        anybody may."""
+        domain = kwargs.get('domain', args[0] if args else None)
+        value = kwargs.get('value', args[2] if len(args) > 2 else None)
+        if isinstance(value, (int, float)) and value < 0 and domain is not None:
+            self.search(domain)._infinity_refuse_saved_change()
+        return super().grid_update_cell(*args, **kwargs)

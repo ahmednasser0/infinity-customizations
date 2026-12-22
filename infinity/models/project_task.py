@@ -4,6 +4,30 @@ from odoo import _, api, fields, models
 class ProjectTask(models.Model):
     _inherit = 'project.task'
 
+    def web_save(self, vals, specification, next_id=None):
+        """Hold the Timesheets tab to the rule account.analytic.line keeps:
+        time once saved is changed only by the task's dispatcher or a
+        Project Administrator. New lines go through - anybody logs time.
+
+        Only the rows this save changes or removes are looked at, so a save
+        that moves nothing logged is not stopped by it.
+        """
+        from .account_analytic_line import _INFINITY_LOCKED_FIELDS
+        edited, removed = [], []
+        for command in vals.get('timesheet_ids') or []:
+            if not isinstance(command, (list, tuple)) or len(command) < 2:
+                continue
+            if command[0] == 1 and any(
+                    name in (command[2] or {}) for name in _INFINITY_LOCKED_FIELDS):
+                edited.append(command[1])
+            elif command[0] in (2, 3):
+                removed.append(command[1])
+        Line = self.env['account.analytic.line']
+        if edited or removed:
+            lines = Line.browse(edited).exists() | Line.browse(removed).exists().filtered('unit_amount')
+            lines._infinity_refuse_saved_change()
+        return super().web_save(vals, specification, next_id=next_id)
+
     # Enable chatter tracking on the existing Dispatcher field (user_ids)
     # NOTE: use an int sequence rather than tracking=True - on this Odoo
     # build passing the bare boolean breaks ir.model.fields reflection
