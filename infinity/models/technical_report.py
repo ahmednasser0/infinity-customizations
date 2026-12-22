@@ -414,8 +414,8 @@ class TechnicalReport(models.Model):
     # A Technical Report is filled in by whoever is on the visit, up to the
     # save that gives it Done or In Complete - the Task Status is required,
     # so that is its first save. From then on it is read-only to them,
-    # every field of it, the spare part tables too, and only a Project
-    # Administrator can change it. The buttons still work for everyone:
+    # every field of it but the two spare part tables, and only a Project
+    # Administrator can change the rest. The buttons still work for everyone:
     # asking for a quotation, issuing materials, printing are not edits of
     # the report, and neither is what code writes as the visit goes on.
     #
@@ -433,8 +433,13 @@ class TechnicalReport(models.Model):
         for report in self:
             report.infinity_report_locked = bool(report.visit_closed and not admin)
 
+    # The two spare part tables stay open after the close-out: parts are
+    # still being asked for and fitted once the visit's account is written.
+    # Each requested line keeps its own lock all the same - one on a
+    # confirmed order or a validated transfer cannot be changed.
+    _INFINITY_OPEN_AFTER_CLOSE = {'spare_requested_ids', 'spare_installed_ids'}
     _INFINITY_LOCK_EXEMPT = {'infinity_report_locked', 'infinity_project_admin',
-                             'visit_closed'}
+                             'visit_closed'} | _INFINITY_OPEN_AFTER_CLOSE
 
     @api.model
     def _get_view(self, view_id=None, view_type='form', **options):
@@ -470,12 +475,12 @@ class TechnicalReport(models.Model):
                     self.env)).get(closed[0].task_status, '')))
 
     def web_save(self, vals, specification, next_id=None):
-        if vals:
+        if set(vals) - self._INFINITY_OPEN_AFTER_CLOSE:
             self._infinity_refuse_report_edit()
         return super().web_save(vals, specification, next_id=next_id)
 
     def web_save_multi(self, vals_list, specification):
-        if any(vals_list):
+        if any(set(vals) - self._INFINITY_OPEN_AFTER_CLOSE for vals in vals_list):
             self._infinity_refuse_report_edit()
         return super().web_save_multi(vals_list, specification)
 

@@ -367,13 +367,12 @@
                                        colspan="2"/>
                             </group>
                             <group string="Spare Parts Installed">
-                                <!-- Closed with the rest of the report. What
-                                     went into the machine is settled when
-                                     the visit ends; the requested list is
-                                     the one left open, because it is what
-                                     the quotation is still asking for. -->
+                                <!-- Left open after the close-out, like the
+                                     requested list beside it: the rest of
+                                     the report locks, the two parts tables
+                                     do not. -->
                                 <field name="spare_installed_ids" nolabel="1"
-                                       colspan="2" readonly="visit_closed and not infinity_project_admin"/>
+                                       colspan="2"/>
                             </group>
                         </group>
                         <!-- The engineer's account and the customer's, one
