@@ -6,8 +6,8 @@ class ProjectTask(models.Model):
 
     def web_save(self, vals, specification, next_id=None):
         """Hold the Timesheets tab to the rule account.analytic.line keeps:
-        time once saved is changed only by the task's dispatcher or a
-        Technical Report Administrator. New lines go through - anybody logs time.
+        time once saved is changed only by a Technical Report
+        Administrator. New lines go through - anybody logs time.
 
         Only the rows this save changes or removes are looked at, so a save
         that moves nothing logged is not stopped by it.
@@ -45,7 +45,11 @@ class ProjectTask(models.Model):
     )
     # The number the visit was raised under. Typed here and read from the
     # Technical Report, so one visit carries one number wherever it is seen.
-    work_order_no = fields.Char(string='Work Order No')
+    # Numbered by the system as the task is made - see create() - and not
+    # typed: 0001/12/2026, a running number then the month and the year.
+    # Not copied, so a duplicated task takes a number of its own.
+    work_order_no = fields.Char(
+        string='Work Order No', readonly=True, copy=False, index='btree_not_null')
 
     hard_dispatch_id = fields.Many2one(
         'hr.employee',
@@ -378,6 +382,10 @@ class ProjectTask(models.Model):
 
     @api.model_create_multi
     def create(self, vals_list):
+        Sequence = self.env['ir.sequence'].sudo()
+        for vals in vals_list:
+            if not vals.get('work_order_no'):
+                vals['work_order_no'] = Sequence.next_by_code('infinity.work.order')
         tasks = super().create(vals_list)
         for task in tasks:
             self.env['infinity.technical.report'].create([

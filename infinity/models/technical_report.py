@@ -512,19 +512,39 @@ class TechnicalReport(models.Model):
         self._infinity_stop_task_timers()
         return result
 
+    @api.onchange('task_status')
+    def _onchange_task_status_started(self):
+        """Warn - and only warn - when a visit is closed out that was never
+        started. Without Start pressed on the task no time was measured and
+        Visit Start is empty, so the visit has no time to log. The save
+        still goes through: the account of the visit is worth keeping
+        either way."""
+        if (self.report_type == 'technical_report' and self.task_status
+                and not self.visit_start):
+            return {'warning': {
+                'title': _('The task was not started'),
+                'message': _(
+                    'Start was never pressed on this task, so no time has '
+                    'been measured for the visit and none will be logged '
+                    'for the Actual Engineer. Press Start on the task to '
+                    'record the visit time. You can still save the report.'),
+            }}
+
     # --- The task's timer, stopped with the visit ---------------------------
     # The timer belongs to Enterprise (timer, timesheet_grid), whose code
     # this module cannot read, so its stop button is not called from here:
     # that button opens a dialog to confirm the time, and a dialog is no use
     # inside a save. The timer records themselves are what is read - when
     # each one started, and when it was paused - and the time they measured
-    # is logged the way the stop button would: rounded by the Timesheets
-    # settings, under the person who ran the timer.
+    # is logged the way the stop button would, rounded by the Timesheets
+    # settings - under the task's Actual Engineer, the one the visit was
+    # made by, whoever pressed Start.
     #
     # Every running timer on the task is stopped, whoever started it: the
     # visit is over for all of them. A timer can run on the task itself, or
-    # on one of its timesheet lines; the first gets a new line, the second
-    # has its time added to the line it ran on.
+    # on one of its timesheet lines; the second has its time added to the
+    # line it ran on where that line is the engineer's, and every other gets
+    # a new line.
 
     def _infinity_stop_task_timers(self):
         if 'timer.timer' not in self.env:
@@ -551,36 +571,45 @@ class TechnicalReport(models.Model):
                 user = timer.user_id
                 try:
                     with self.env.cr.savepoint():
-                        hours = report._infinity_log_timer(timer, task)
+                        hours, employee = report._infinity_log_timer(timer, task)
                         timer.unlink()
                 except (UserError, ValidationError) as error:
                     # Left running, so the time is not lost: whoever ran it
                     # stops it by hand once the reason below is dealt with.
-                    logged.append((user, None, str(error)))
+                    logged.append((user, None, None, str(error)))
                     continue
-                logged.append((user, hours, None))
+                logged.append((user, hours, employee, None))
             if logged:
                 task.message_post(body=report._infinity_timer_note(logged))
 
     def _infinity_log_timer(self, timer, task):
-        """Put the time `timer` measured onto `task`'s timesheet, as the
-        person who ran it. The hours logged."""
+        """Put the time `timer` measured onto `task`'s timesheet, under the
+        task's Actual Engineer - the one the visit was made by, whoever
+        pressed Start. A task with no Actual Engineer logs it under whoever
+        ran the timer instead.
+
+        Returns the hours logged and the employee they were logged under.
+        """
         hours = self._infinity_timer_hours(timer, task)
-        if not hours:
-            return hours
-        Line = self.env['account.analytic.line'].sudo()
-        if timer.res_model == 'account.analytic.line':
-            line = Line.browse(timer.res_id).exists()
-            if line:
-                line.unit_amount += hours
-                return hours
         Employee = self.env['hr.employee'].sudo()
-        employee = (
+        employee = task.hard_dispatch_id.sudo() or (
             Employee.search([('user_id', '=', timer.user_id.id),
                              ('company_id', '=', task.company_id.id)], limit=1)
             or Employee.search([('user_id', '=', timer.user_id.id)], limit=1))
         if not employee:
-            raise UserError(_('%s has no employee to log the time under.', timer.user_id.name))
+            raise UserError(_(
+                'The task has no Actual Engineer, and %s has no employee to '
+                'log the time under.', timer.user_id.name))
+        if not hours:
+            return hours, employee
+        Line = self.env['account.analytic.line'].sudo()
+        if timer.res_model == 'account.analytic.line':
+            # a timer run on one of the task's lines: added to that line
+            # where it is the engineer's own, else logged as a line of theirs
+            line = Line.browse(timer.res_id).exists()
+            if line and line.employee_id == employee:
+                line.unit_amount += hours
+                return hours, employee
         status = dict(self._fields['task_status']._description_selection(self.env))
         Line.create({
             'task_id': task.id,
@@ -592,7 +621,7 @@ class TechnicalReport(models.Model):
                       report=self.serial_number or self.name or _('Technical Report'),
                       status=status.get(self.task_status, '')),
         })
-        return hours
+        return hours, employee
 
     def _infinity_timer_hours(self, timer, task):
         """The hours a timer measured, rounded as the stop button rounds."""
@@ -615,14 +644,15 @@ class TechnicalReport(models.Model):
     def _infinity_timer_note(self, logged):
         """What the task's chatter is told about the timers stopped."""
         rows = []
-        for user, hours, problem in logged:
+        for user, hours, employee, problem in logged:
             if problem:
                 rows.append(Markup('<li>%s</li>') % _(
-                    '%(user)s: the timer is still running - its time could '
-                    'not be logged: %(problem)s', user=user.name, problem=problem))
+                    "%(user)s's timer is still running - its time could not "
+                    "be logged: %(problem)s", user=user.name, problem=problem))
             else:
                 rows.append(Markup('<li>%s</li>') % _(
-                    '%(user)s: timer stopped, %(time)s logged', user=user.name,
+                    "%(user)s's timer stopped: %(time)s logged for %(employee)s",
+                    user=user.name, employee=employee.name,
                     time='%d:%02d' % divmod(round(hours * 60), 60)))
         status = dict(self._fields['task_status']._description_selection(self.env))
         return Markup('<p>%s</p><ul>%s</ul>') % (

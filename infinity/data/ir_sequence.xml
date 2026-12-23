@@ -28,5 +28,21 @@
                  is what Accounting asked for. -->
             <field name="company_id" eval="False"/>
         </record>
+
+        <!-- Every task's Work Order No: a running number, then the month
+             and the year the task was made in - 0001/12/2026. One series
+             for the business: the number does not start again each month,
+             the month and year beside it are there to be read. noupdate,
+             like the one above, so an upgrade never resets it. -->
+        <record id="seq_infinity_work_order" model="ir.sequence">
+            <field name="name">Task Work Order No</field>
+            <field name="code">infinity.work.order</field>
+            <field name="prefix"></field>
+            <field name="suffix">/%(month)s/%(year)s</field>
+            <field name="padding">4</field>
+            <field name="number_increment">1</field>
+            <field name="number_next">1</field>
+            <field name="company_id" eval="False"/>
+        </record>
     </data>
 </odoo>
