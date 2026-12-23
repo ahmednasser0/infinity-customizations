@@ -46,8 +46,9 @@ class ProjectTask(models.Model):
     # The number the visit was raised under. Typed here and read from the
     # Technical Report, so one visit carries one number wherever it is seen.
     # Numbered by the system as the task is made - see create() - and not
-    # typed: 0001/12/2026, a running number then the month and the year.
-    # Not copied, so a duplicated task takes a number of its own.
+    # typed: WO/00001. A sub-task is part of its parent's work order, so it
+    # carries the parent's number, at any depth. Not copied, so a duplicated
+    # task takes a number of its own - or its parent's, if it is a sub-task.
     work_order_no = fields.Char(
         string='Work Order No', readonly=True, copy=False, index='btree_not_null')
 
@@ -382,10 +383,11 @@ class ProjectTask(models.Model):
 
     @api.model_create_multi
     def create(self, vals_list):
-        Sequence = self.env['ir.sequence'].sudo()
         for vals in vals_list:
             if not vals.get('work_order_no'):
-                vals['work_order_no'] = Sequence.next_by_code('infinity.work.order')
+                parent_id = vals.get('parent_id') or (
+                    'parent_id' not in vals and self.env.context.get('default_parent_id'))
+                vals['work_order_no'] = self._infinity_work_order_for(parent_id)
         tasks = super().create(vals_list)
         for task in tasks:
             self.env['infinity.technical.report'].create([
@@ -393,6 +395,40 @@ class ProjectTask(models.Model):
                 {'name': 'Technical Report', 'task_id': task.id, 'report_type': 'technical_report'},
             ])
         return tasks
+
+    def _infinity_work_order_for(self, parent_id):
+        """The Work Order No for a task under `parent_id`: the parent's own,
+        or the next in the series for a task with no parent - or under a
+        parent that has none."""
+        parent = self.browse(parent_id).exists() if parent_id else self.browse()
+        if parent.work_order_no:
+            return parent.work_order_no
+        return self.env['ir.sequence'].sudo().next_by_code('infinity.work.order')
+
+    def _infinity_set_work_order(self, number):
+        """Give these tasks, and every sub-task under them, `number`."""
+        family = self.with_context(active_test=False)
+        tasks = family
+        while family:
+            family = family.child_ids - tasks
+            tasks |= family
+        tasks.filtered(lambda task: task.work_order_no != number).write(
+            {'work_order_no': number})
+
+    def write(self, vals):
+        """A task moved under another takes that one's Work Order No, and
+        its sub-tasks with it. A sub-task made a task of its own again
+        takes a new number: it is no longer part of that work order."""
+        before = {task.id: task.parent_id for task in self} if 'parent_id' in vals else {}
+        result = super().write(vals)
+        # only the tasks whose parent actually changed: a write that hands
+        # back the same parent - or no parent to a task that had none - is
+        # not a move, and must not cost a task its number
+        for task in self.filtered(lambda task: task.id in before
+                                  and task.parent_id != before[task.id]):
+            task._infinity_set_work_order(
+                task._infinity_work_order_for(task.parent_id.id))
+        return result
 
     def action_timer_start(self):
         """Note the time the visit began, on the way to starting the timer.
