@@ -182,9 +182,12 @@
                         <!-- after the close-out, the Dispatcher's and the
                              admin's only - see infinity_buttons_locked -->
                         <field name="infinity_buttons_locked" invisible="1"/>
+                        <!-- and a Technical Report User's at the least:
+                             someone set to No changes nothing here -->
                         <button name="action_set_to_quotation"
                                 string="Set to Quotation" type="object"
                                 class="btn-secondary"
+                                groups="infinity.group_technical_report_user"
                                 invisible="infinity_buttons_locked"/>
                         <!-- Sends out the parts left unticked on Spare Parts
                              Requested: material consumed under the contract,
@@ -193,6 +196,7 @@
                         <button name="action_deliver_consumed_materials"
                                 string="Issue Contract Materials"
                                 type="object" class="btn-secondary"
+                                groups="infinity.group_technical_report_user"
                                 invisible="infinity_buttons_locked"/>
                     </header>
                     <sheet>

@@ -419,8 +419,11 @@ class ProjectTask(models.Model):
                     'parent_id' not in vals and self.env.context.get('default_parent_id'))
                 vals['work_order_no'] = self._infinity_work_order_for(parent_id)
         tasks = super().create(vals_list)
+        # as superuser: whoever makes a task gets its two reports, whatever
+        # their Technical Report rights - see security/infinity_groups.xml
+        Report = self.env['infinity.technical.report'].sudo()
         for task in tasks:
-            self.env['infinity.technical.report'].create([
+            Report.create([
                 {'name': 'Agreement', 'task_id': task.id, 'report_type': 'agreement'},
                 {'name': 'Technical Report', 'task_id': task.id, 'report_type': 'technical_report'},
             ])
@@ -477,7 +480,8 @@ class ProjectTask(models.Model):
             report = task._get_technical_report(
                 'technical_report', 'Technical Report')
             if report and not report.visit_start:
-                report.visit_start = now
+                # the stamp is the system's, whoever pressed Start
+                report.sudo().visit_start = now
         return result
 
     def _get_technical_report(self, report_type, name):
@@ -490,15 +494,18 @@ class ProjectTask(models.Model):
             active_test=False).technical_report_ids.filtered(
             lambda r: r.report_type == report_type)[:1]
         if not report:
-            report = self.env['infinity.technical.report'].create({
+            # as superuser, like the two made with the task: opening a
+            # task's report is not something only some people may do
+            report = self.env['infinity.technical.report'].sudo().create({
                 'name': name,
                 'task_id': self.id,
                 'report_type': report_type,
-            })
+            }).sudo(False)
         # The contract's IT serial, offered where the report has none. Done
         # on the way to opening it rather than in a compute - see
-        # technical_report.it_serial_number for why.
-        report._infinity_fill_it_serial()
+        # technical_report.it_serial_number for why. As superuser, for the
+        # same reason.
+        report.sudo()._infinity_fill_it_serial()
         return report
 
     def action_open_agreement(self):
@@ -528,7 +535,7 @@ class ProjectTask(models.Model):
         # last looked at, and the serial only appears then. Where the order
         # behind the task is not the Agreement's own one there is no field
         # path to watch, so the answer is worked out again here.
-        report._compute_machine_serial_number()
+        report.sudo()._compute_machine_serial_number()
         return {
             'type': 'ir.actions.act_window',
             'name': 'Technical Report',
