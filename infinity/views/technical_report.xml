@@ -179,8 +179,8 @@
                         <!-- Quotes the Spare Parts Requested as they stand.
                              Odoo saves first, so lines typed a moment ago
                              are already there on the first press. -->
-                        <!-- after the close-out, the Dispatcher's and the
-                             admin's only - see infinity_buttons_locked -->
+                        <!-- the Dispatcher's and the admin's only - see
+                             infinity_buttons_locked -->
                         <field name="infinity_buttons_locked" invisible="1"/>
                         <!-- and a Technical Report User's at the least:
                              someone set to No changes nothing here -->

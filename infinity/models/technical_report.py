@@ -415,21 +415,23 @@ class TechnicalReport(models.Model):
         return self.env.su or self.env.user.has_group(
             'infinity.group_technical_report_admin')
 
-    # --- After the close-out, the two buttons are the dispatcher's ---------
-    # Set to Quotation and Issue Contract Materials, once a report is closed
-    # out, are for the task's Dispatcher and the admin. Before that, whoever
-    # is filling the report in uses them. Printing stays open to everyone.
+    # --- The two buttons are the dispatcher's -------------------------------
+    # Set to Quotation and Issue Contract Materials are for the task's
+    # Dispatcher and the Technical Report Administrator, before the
+    # close-out as well as after. Everyone else fills the report in, and the
+    # spare parts they ask for still reach an open quotation or transfer on
+    # their own - it is only raising one that is the dispatcher's.
+    # Printing stays open to everyone.
     infinity_buttons_locked = fields.Boolean(
         string='Buttons Locked', compute='_compute_infinity_buttons_locked')
 
-    @api.depends('visit_closed', 'task_id.hard_dispatch_id')
+    @api.depends('task_id.hard_dispatch_id')
     @api.depends_context('uid')
     def _compute_infinity_buttons_locked(self):
         admin = self._infinity_is_report_admin()
         for report in self:
             report.infinity_buttons_locked = bool(
-                report.visit_closed and not admin
-                and not report._infinity_is_dispatcher())
+                not admin and not report._infinity_is_dispatcher())
 
     def _infinity_is_dispatcher(self):
         self.ensure_one()
@@ -439,8 +441,8 @@ class TechnicalReport(models.Model):
         locked = self.filtered('infinity_buttons_locked')
         if locked:
             raise UserError(_(
-                'This Technical Report was closed out. Only the Dispatcher of '
-                'the task or a Technical Report Administrator can do this now.'))
+                'Only the Dispatcher of the task or a Technical Report '
+                'Administrator can do this.'))
 
     # --- Once closed out, the report is the Technical Report Administrator's -------
     # A Technical Report is filled in by whoever is on the visit, up to the
