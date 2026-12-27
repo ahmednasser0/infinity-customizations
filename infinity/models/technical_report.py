@@ -395,12 +395,12 @@ class TechnicalReport(models.Model):
     # with a status - not while it is still being filled in.
     visit_closed = fields.Boolean(string='Closed Out', readonly=True, copy=False)
 
-    # A Technical Report Administrator edits a report in full: closed out or not,
+    # A Project Administrator edits a report in full: closed out or not,
     # with spare parts on a confirmed order or a validated transfer, and the
     # two stamped times as well. Everyone else is locked out once the report
     # is closed out - see infinity_report_locked below.
     infinity_report_admin = fields.Boolean(
-        string='Technical Report Administrator', compute='_compute_infinity_report_admin')
+        string='Project Administrator', compute='_compute_infinity_report_admin')
 
     @api.depends_context('uid')
     def _compute_infinity_report_admin(self):
@@ -408,11 +408,8 @@ class TechnicalReport(models.Model):
 
     @api.model
     def _infinity_is_report_admin(self):
-        """The admin of the Technical Report: a Project Administrator, or a
-        member of the Technical Report Administrator group."""
-        user = self.env.user
-        return self.env.su or user.has_group('project.group_project_manager') or \
-            user.has_group('infinity.group_technical_report_admin')
+        """The admin of the Technical Report: a Project Administrator."""
+        return self.env.su or self.env.user.has_group('project.group_project_manager')
 
     # --- After the close-out, the two buttons are the dispatcher's ---------
     # Set to Quotation and Issue Contract Materials, once a report is closed
@@ -441,7 +438,7 @@ class TechnicalReport(models.Model):
                 'This Technical Report was closed out. Only the Dispatcher of '
                 'the task or a Project Administrator can do this now.'))
 
-    # --- Once closed out, the report is the Technical Report Administrator's -------
+    # --- Once closed out, the report is the Project Administrator's -------
     # A Technical Report is filled in by whoever is on the visit, up to the
     # save that gives it Done or In Complete - the Task Status is required,
     # so that is its first save. From then on it is read-only to them,

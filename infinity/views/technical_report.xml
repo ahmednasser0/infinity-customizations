@@ -203,7 +203,7 @@
                         <field name="active" invisible="1"/>
                         <!-- read by every readonly="visit_closed ..." below:
                              closed out, the report is locked for everyone
-                             but a Technical Report Administrator -->
+                             but a Project Administrator -->
                         <field name="visit_closed" invisible="1"/>
                         <field name="infinity_report_admin" invisible="1"/>
                         <!-- closed out and not an administrator: every

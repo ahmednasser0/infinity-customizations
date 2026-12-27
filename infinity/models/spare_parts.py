@@ -207,7 +207,7 @@ class SpareRequested(models.Model):
 
     @api.depends_context('uid')
     def _compute_infinity_locked(self):
-        # a Technical Report Administrator edits the report in full, these lines too
+        # a Project Administrator edits the report in full, these lines too
         if self.env['infinity.technical.report']._infinity_is_report_admin():
             self.infinity_locked = False
             return
@@ -223,7 +223,7 @@ class SpareRequested(models.Model):
         offers on every row regardless.
         """
         if self.env['infinity.technical.report']._infinity_is_report_admin():
-            # A Technical Report Administrator may. The order or the transfer is not
+            # A Project Administrator may. The order or the transfer is not
             # touched by it: a confirmed order and a validated transfer take
             # nothing more from the report, so only the report changes.
             return

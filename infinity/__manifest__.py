@@ -12,7 +12,7 @@
     'application': True,
 
     'category': 'Uncategorized',
-    'version': '1.28',
+    'version': '1.29',
 
     # Stated rather than left to the default: a manifest odoo.sh cannot read
     # is reported as 'not installable', and these two make that reading
@@ -34,7 +34,6 @@
 
     # always loaded
     'data': [
-        'security/infinity_groups.xml',
         'security/ir.model.access.csv',
         'data/ir_sequence.xml',
         'views/project_task_views.xml',

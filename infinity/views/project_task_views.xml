@@ -2,7 +2,7 @@
     <data>
 
         <!-- Odoo's Assignees are the Actual Engineers; the Dispatcher is a
-             field of its own, set by a Technical Report Administrator -->
+             field of its own, set by a Project Administrator -->
         <record id="view_task_form2_inherit_infinity" model="ir.ui.view">
             <field name="name">project.task.form.inherit.infinity</field>
             <field name="model">project.task</field>

@@ -8,7 +8,7 @@ class ProjectTask(models.Model):
     def web_save(self, vals, specification, next_id=None):
         """Hold the Timesheets tab to the rule account.analytic.line keeps:
         time once saved is changed only by the task's Dispatcher or a
-        Technical Report Administrator. New lines go through - anybody logs
+        Project Administrator. New lines go through - anybody logs
         time. And the Dispatcher is set only by an administrator.
 
         Only the rows this save changes or removes are looked at, so a save
@@ -60,7 +60,7 @@ class ProjectTask(models.Model):
     work_order_no = fields.Char(
         string='Work Order No', readonly=True, copy=False, index='btree_not_null')
 
-    # Who dispatched the visit. Set only by a Technical Report Administrator
+    # Who dispatched the visit. Set only by a Project Administrator
     # - see web_save - and the dispatcher is the one who corrects the time
     # logged on the task (account_analytic_line.py).
     hard_dispatch_id = fields.Many2one(
@@ -70,7 +70,7 @@ class ProjectTask(models.Model):
         tracking=30,
     )
     infinity_report_admin = fields.Boolean(
-        string='Technical Report Administrator',
+        string='Project Administrator',
         compute='_compute_infinity_report_admin')
 
     @api.depends_context('uid')
