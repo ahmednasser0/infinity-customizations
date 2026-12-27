@@ -1,28 +1,10 @@
-import logging
-
-from odoo import SUPERUSER_ID
-from odoo.api import Environment
-
-_logger = logging.getLogger(__name__)
-
-
 def migrate(cr, version):
-    """Remove the Technical Report Administrator group (1.24 - 1.28).
+    """Nothing, on purpose.
 
-    From 1.29 the Technical Report's admin is the Project Administrator
-    and nobody else, so the group has nothing left to grant. Taken away
-    here rather than left to the upgrade: part of it was written as
-    noupdate, and Odoo keeps such records when their file goes.
+    1.29 removed the Technical Report Administrator group here, and 1.30
+    brought it back. A database going from before 1.29 straight to 1.30
+    runs this file and 1.30's in the same upgrade, after the group has
+    been loaded again - so removing it here would take away the group
+    1.30 has just put back. A database that did get 1.29 has had its
+    group removed already, and 1.30 creates it again.
     """
-    env = Environment(cr, SUPERUSER_ID, {})
-    for xmlid in ('infinity.group_technical_report_admin',
-                  'infinity.res_groups_privilege_technical_report'):
-        record = env.ref(xmlid, raise_if_not_found=False)
-        if record:
-            record.unlink()
-            _logger.info('infinity: removed %s', xmlid)
-    env['ir.model.data'].search([
-        ('module', '=', 'infinity'),
-        ('name', 'in', ('group_technical_report_admin',
-                        'res_groups_privilege_technical_report')),
-    ]).unlink()

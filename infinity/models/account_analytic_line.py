@@ -89,7 +89,7 @@ class AccountAnalyticLine(models.Model):
     # Anybody may log time on a task. What they may not do is change time
     # that was logged and saved before - theirs or anyone else's: hours,
     # date, description, who or what it was for, or delete it. That is for
-    # the task's Dispatcher, or a Project Administrator, and whoever
+    # the task's Dispatcher, or a Technical Report Administrator, and whoever
     # else tries is told to ask the dispatcher.
     #
     # Held at the screens' own save - the form, the list, the task's

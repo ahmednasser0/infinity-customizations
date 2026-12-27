@@ -8,7 +8,7 @@ class ProjectTask(models.Model):
     def web_save(self, vals, specification, next_id=None):
         """Hold the Timesheets tab to the rule account.analytic.line keeps:
         time once saved is changed only by the task's Dispatcher or a
-        Project Administrator. New lines go through - anybody logs
+        Technical Report Administrator. New lines go through - anybody logs
         time. And the Dispatcher is set only by an administrator.
 
         Only the rows this save changes or removes are looked at, so a save
@@ -16,7 +16,7 @@ class ProjectTask(models.Model):
         """
         from .account_analytic_line import _INFINITY_LOCKED_FIELDS
         if 'hard_dispatch_id' in vals and not self.env['infinity.technical.report']._infinity_is_report_admin():
-            raise UserError(_('Only a Project Administrator can set the Dispatcher.'))
+            raise UserError(_('Only a Technical Report Administrator can set the Dispatcher.'))
         edited, removed = [], []
         for command in vals.get('timesheet_ids') or []:
             if not isinstance(command, (list, tuple)) or len(command) < 2:
@@ -60,17 +60,17 @@ class ProjectTask(models.Model):
     work_order_no = fields.Char(
         string='Work Order No', readonly=True, copy=False, index='btree_not_null')
 
-    # Who dispatched the visit. Set only by a Project Administrator
+    # Who dispatched the visit. Set only by a Technical Report Administrator
     # - see web_save - and the dispatcher is the one who corrects the time
     # logged on the task (account_analytic_line.py).
     hard_dispatch_id = fields.Many2one(
         'hr.employee',
         string='Dispatcher',
-        help='Who dispatched the visit. Set by a Project Administrator.',
+        help='Who dispatched the visit. Set by a Technical Report Administrator.',
         tracking=30,
     )
     infinity_report_admin = fields.Boolean(
-        string='Project Administrator',
+        string='Technical Report Administrator',
         compute='_compute_infinity_report_admin')
 
     @api.depends_context('uid')
