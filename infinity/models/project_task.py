@@ -16,7 +16,7 @@ class ProjectTask(models.Model):
         """
         from .account_analytic_line import _INFINITY_LOCKED_FIELDS
         if 'hard_dispatch_id' in vals and not self.env['infinity.technical.report']._infinity_is_report_admin():
-            raise UserError(_('Only a Technical Report Administrator can set the Dispatcher.'))
+            raise UserError(_('Only a Project Administrator can set the Dispatcher.'))
         edited, removed = [], []
         for command in vals.get('timesheet_ids') or []:
             if not isinstance(command, (list, tuple)) or len(command) < 2:
@@ -66,7 +66,7 @@ class ProjectTask(models.Model):
     hard_dispatch_id = fields.Many2one(
         'hr.employee',
         string='Dispatcher',
-        help='Who dispatched the visit. Set by a Technical Report Administrator.',
+        help='Who dispatched the visit. Set by a Project Administrator.',
         tracking=30,
     )
     infinity_report_admin = fields.Boolean(

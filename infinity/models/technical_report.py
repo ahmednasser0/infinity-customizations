@@ -408,7 +408,38 @@ class TechnicalReport(models.Model):
 
     @api.model
     def _infinity_is_report_admin(self):
-        return self.env.user.has_group('infinity.group_technical_report_admin')
+        """The admin of the Technical Report: a Project Administrator, or a
+        member of the Technical Report Administrator group."""
+        user = self.env.user
+        return self.env.su or user.has_group('project.group_project_manager') or \
+            user.has_group('infinity.group_technical_report_admin')
+
+    # --- After the close-out, the two buttons are the dispatcher's ---------
+    # Set to Quotation and Issue Contract Materials, once a report is closed
+    # out, are for the task's Dispatcher and the admin. Before that, whoever
+    # is filling the report in uses them. Printing stays open to everyone.
+    infinity_buttons_locked = fields.Boolean(
+        string='Buttons Locked', compute='_compute_infinity_buttons_locked')
+
+    @api.depends('visit_closed', 'task_id.hard_dispatch_id')
+    @api.depends_context('uid')
+    def _compute_infinity_buttons_locked(self):
+        admin = self._infinity_is_report_admin()
+        for report in self:
+            report.infinity_buttons_locked = bool(
+                report.visit_closed and not admin
+                and not report._infinity_is_dispatcher())
+
+    def _infinity_is_dispatcher(self):
+        self.ensure_one()
+        return self.task_id.sudo().hard_dispatch_id.user_id == self.env.user
+
+    def _infinity_refuse_locked_button(self):
+        locked = self.filtered('infinity_buttons_locked')
+        if locked:
+            raise UserError(_(
+                'This Technical Report was closed out. Only the Dispatcher of '
+                'the task or a Project Administrator can do this now.'))
 
     # --- Once closed out, the report is the Technical Report Administrator's -------
     # A Technical Report is filled in by whoever is on the visit, up to the
@@ -439,6 +470,7 @@ class TechnicalReport(models.Model):
     # confirmed order or a validated transfer cannot be changed.
     _INFINITY_OPEN_AFTER_CLOSE = {'spare_requested_ids', 'spare_installed_ids'}
     _INFINITY_LOCK_EXEMPT = {'infinity_report_locked', 'infinity_report_admin',
+                             'infinity_buttons_locked',
                              'visit_closed'} | _INFINITY_OPEN_AFTER_CLOSE
 
     @api.model
@@ -470,7 +502,7 @@ class TechnicalReport(models.Model):
         if closed:
             raise UserError(_(
                 'This Technical Report was closed out as %(status)s and can '
-                'no longer be edited. Ask a Technical Report Administrator to change it.',
+                'no longer be edited. Ask a Project Administrator to change it.',
                 status=dict(self._fields['task_status']._description_selection(
                     self.env)).get(closed[0].task_status, '')))
 
@@ -1022,6 +1054,7 @@ class TechnicalReport(models.Model):
         Nothing is quoted where nothing was asked for: the button is left to
         do nothing rather than complain, which is what was asked for.
         """
+        self._infinity_refuse_locked_button()
         self.ensure_one()
         lines = self._quotable_lines()
         if lines:
@@ -1120,6 +1153,7 @@ class TechnicalReport(models.Model):
         Once it has been validated the parts have gone, and anything asked
         for since goes out on a transfer of its own.
         """
+        self._infinity_refuse_locked_button()
         self.ensure_one()
         waiting = self._open_deliveries()[-1:]
         if waiting:

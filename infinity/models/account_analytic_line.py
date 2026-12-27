@@ -89,7 +89,7 @@ class AccountAnalyticLine(models.Model):
     # Anybody may log time on a task. What they may not do is change time
     # that was logged and saved before - theirs or anyone else's: hours,
     # date, description, who or what it was for, or delete it. That is for
-    # the task's Dispatcher, or a Technical Report Administrator, and whoever
+    # the task's Dispatcher, or a Project Administrator, and whoever
     # else tries is told to ask the dispatcher.
     #
     # Held at the screens' own save - the form, the list, the task's
@@ -101,10 +101,10 @@ class AccountAnalyticLine(models.Model):
 
     def _infinity_may_change_saved(self):
         """Whether the current user may change these saved lines: as the
-        Dispatcher of every task they are on, or as a Technical Report
+        Dispatcher of every task they are on, or as a Project
         Administrator."""
         user = self.env.user
-        if self.env.su or user.has_group('infinity.group_technical_report_admin'):
+        if self.env['infinity.technical.report']._infinity_is_report_admin():
             return True
         return all(line.task_id.sudo().hard_dispatch_id.user_id == user for line in self)
 

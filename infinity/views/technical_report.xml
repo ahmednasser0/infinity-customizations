@@ -179,16 +179,21 @@
                         <!-- Quotes the Spare Parts Requested as they stand.
                              Odoo saves first, so lines typed a moment ago
                              are already there on the first press. -->
+                        <!-- after the close-out, the Dispatcher's and the
+                             admin's only - see infinity_buttons_locked -->
+                        <field name="infinity_buttons_locked" invisible="1"/>
                         <button name="action_set_to_quotation"
                                 string="Set to Quotation" type="object"
-                                class="btn-secondary"/>
+                                class="btn-secondary"
+                                invisible="infinity_buttons_locked"/>
                         <!-- Sends out the parts left unticked on Spare Parts
                              Requested: material consumed under the contract,
                              which nobody is billed for and so never reaches
                              a quotation. -->
                         <button name="action_deliver_consumed_materials"
                                 string="Issue Contract Materials"
-                                type="object" class="btn-secondary"/>
+                                type="object" class="btn-secondary"
+                                invisible="infinity_buttons_locked"/>
                     </header>
                     <sheet>
                         <!-- An archived record opens looking like any other
