@@ -301,11 +301,11 @@ class TechnicalReport(models.Model):
     task_date_deadline = fields.Datetime(
         related='task_id.date_deadline', string='Deadline', readonly=True)
     task_user_ids = fields.Many2many(
-        related='task_id.user_ids', string='Dispatcher', readonly=True)
+        related='task_id.user_ids', string='Actual Engineer', readonly=True)
     task_pre_dispatch_ids = fields.Many2many(
         related='task_id.pre_dispatch_ids', string='Planned Engineer', readonly=True)
     task_hard_dispatch_id = fields.Many2one(
-        related='task_id.hard_dispatch_id', string='Actual Engineer', readonly=True)
+        related='task_id.hard_dispatch_id', string='Dispatcher', readonly=True)
     task_description = fields.Html(
         related='task_id.description', string='Description', readonly=True)
     task_create_date = fields.Datetime(
@@ -537,8 +537,8 @@ class TechnicalReport(models.Model):
     # inside a save. The timer records themselves are what is read - when
     # each one started, and when it was paused - and the time they measured
     # is logged the way the stop button would, rounded by the Timesheets
-    # settings - under the task's Actual Engineer, the one the visit was
-    # made by, whoever pressed Start.
+    # settings - under the task's Actual Engineers, the people the visit
+    # was made by, whoever pressed Start.
     #
     # Every running timer on the task is stopped, whoever started it: the
     # visit is over for all of them. A timer can run on the task itself, or
@@ -583,35 +583,36 @@ class TechnicalReport(models.Model):
                 task.message_post(body=report._infinity_timer_note(logged))
 
     def _infinity_log_timer(self, timer, task):
-        """Put the time `timer` measured onto `task`'s timesheet, under the
-        task's Actual Engineer - the one the visit was made by, whoever
-        pressed Start. A task with no Actual Engineer logs it under whoever
-        ran the timer instead.
+        """Put the time `timer` measured onto `task`'s timesheet, once for
+        each of the task's Actual Engineers - the people who made the visit,
+        whoever pressed Start. A task with no Actual Engineer logs it under
+        whoever ran the timer instead.
 
-        Returns the hours logged and the employee they were logged under.
+        Returns the hours logged and the employees they were logged under.
         """
         hours = self._infinity_timer_hours(timer, task)
         Employee = self.env['hr.employee'].sudo()
-        employee = task.hard_dispatch_id.sudo() or (
+        employees = task._infinity_engineers() or (
             Employee.search([('user_id', '=', timer.user_id.id),
                              ('company_id', '=', task.company_id.id)], limit=1)
             or Employee.search([('user_id', '=', timer.user_id.id)], limit=1))
-        if not employee:
+        if not employees:
             raise UserError(_(
                 'The task has no Actual Engineer, and %s has no employee to '
                 'log the time under.', timer.user_id.name))
         if not hours:
-            return hours, employee
+            return hours, employees
         Line = self.env['account.analytic.line'].sudo()
+        pending = employees
         if timer.res_model == 'account.analytic.line':
             # a timer run on one of the task's lines: added to that line
-            # where it is the engineer's own, else logged as a line of theirs
+            # where it is one of the engineers' own
             line = Line.browse(timer.res_id).exists()
-            if line and line.employee_id == employee:
+            if line and line.employee_id in pending:
                 line.unit_amount += hours
-                return hours, employee
+                pending -= line.employee_id
         status = dict(self._fields['task_status']._description_selection(self.env))
-        Line.create({
+        Line.create([{
             'task_id': task.id,
             'project_id': task.project_id.id,
             'employee_id': employee.id,
@@ -620,8 +621,8 @@ class TechnicalReport(models.Model):
             'name': _('%(report)s: %(status)s',
                       report=self.serial_number or self.name or _('Technical Report'),
                       status=status.get(self.task_status, '')),
-        })
-        return hours, employee
+        } for employee in pending])
+        return hours, employees
 
     def _infinity_timer_hours(self, timer, task):
         """The hours a timer measured, rounded as the stop button rounds."""
@@ -652,7 +653,7 @@ class TechnicalReport(models.Model):
             else:
                 rows.append(Markup('<li>%s</li>') % _(
                     "%(user)s's timer stopped: %(time)s logged for %(employee)s",
-                    user=user.name, employee=employee.name,
+                    user=user.name, employee=', '.join(employee.mapped('name')),
                     time='%d:%02d' % divmod(round(hours * 60), 60)))
         status = dict(self._fields['task_status']._description_selection(self.env))
         return Markup('<p>%s</p><ul>%s</ul>') % (
@@ -681,7 +682,7 @@ class TechnicalReport(models.Model):
         string='S.N. Counter', compute='_compute_serial_number',
         store=True, readonly=True, copy=False)
 
-    @api.depends('report_type', 'task_id.hard_dispatch_id', 'report_date')
+    @api.depends('report_type', 'task_id.user_ids', 'report_date')
     def _compute_serial_number(self):
         """Hand out a number the first time this report has an engineer, and
         again if it changes hands or the year moves - never otherwise.
@@ -698,7 +699,9 @@ class TechnicalReport(models.Model):
         """
         issued_this_batch = {}
         for record in self:
-            engineer = record.task_id.hard_dispatch_id
+            # the first Actual Engineer - see project.task._infinity_engineers
+            engineer = (record.task_id._infinity_engineers()[:1]
+                        if record.task_id else self.env['hr.employee'])
             year = (record.report_date
                     or fields.Date.context_today(record)).year
             keep = (
@@ -707,6 +710,12 @@ class TechnicalReport(models.Model):
                 or (record.serial_number
                     and record.serial_engineer_id == engineer
                     and record.serial_year == year)
+                # A report closed out keeps its number, whatever happens to
+                # the task after. Since 1.27 the engineer is read from a
+                # different field, and the tasks made before were left as
+                # they were: without this, touching one of them would hand
+                # its report a second number.
+                or (record.serial_number and record.visit_closed)
             )
             if keep:
                 record.serial_number = record.serial_number

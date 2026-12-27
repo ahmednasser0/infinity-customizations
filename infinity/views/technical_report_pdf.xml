@@ -152,8 +152,8 @@
                         <td class="inf-c"><span t-field="doc.work_order_no"></span></td>
                         <td class="inf-c"><span t-field="doc.task_no"></span></td>
                         <td class="inf-c"><span t-field="doc.report_date"></span></td>
-                        <td class="inf-c"><span t-esc="doc.task_hard_dispatch_id.name"></span></td>
-                        <td class="inf-c"><span t-esc="doc.task_actual_engineer_id_code.actual_engineer_ids"></span></td>
+                        <td class="inf-c"><span t-esc="', '.join(doc.task_user_ids.mapped('name'))"></span></td>
+                        <td class="inf-c"><span t-esc="', '.join(doc.task_id._infinity_engineers().filtered('actual_engineer_ids').mapped('actual_engineer_ids'))"></span></td>
                         <td class="inf-c" style="white-space:nowrap;"><span t-field="doc.task_status"></span></td>
                     </tr>
                 </table>
@@ -345,7 +345,7 @@
                 <table class="inf-table" style="margin-top:4pt;">
                     <tr style="height:24pt;">
                         <td class="inf-head" style="width:23.2%;">FSE Name</td>
-                        <td class="inf-top" style="width:27.1%;"><span t-esc="doc.task_hard_dispatch_id.name"></span></td>
+                        <td class="inf-top" style="width:27.1%;"><span t-esc="', '.join(doc.task_user_ids.mapped('name'))"></span></td>
                         <td class="inf-head" rowspan="2" style="width:20.6%;">Customer Comments</td>
                         <td class="inf-top inf-free" rowspan="2"><div t-out="doc._infinity_print_text('customer_comments')"></div></td>
                     </tr>

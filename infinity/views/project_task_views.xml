@@ -1,20 +1,22 @@
 <odoo>
     <data>
 
-        <!-- Rename the "Assignees" field label to "Dispatcher" on the Task form view -->
+        <!-- Odoo's Assignees are the Actual Engineers; the Dispatcher is a
+             field of its own, set by a Technical Report Administrator -->
         <record id="view_task_form2_inherit_infinity" model="ir.ui.view">
             <field name="name">project.task.form.inherit.infinity</field>
             <field name="model">project.task</field>
             <field name="inherit_id" ref="project.view_task_form2"/>
             <field name="arch" type="xml">
                 <xpath expr="//field[@name='user_ids']" position="attributes">
-                    <attribute name="string">Dispatcher</attribute>
+                    <attribute name="string">Actual Engineer</attribute>
                 </xpath>
                 <xpath expr="//field[@name='user_ids']" position="after">
-                    <field name="pre_dispatch_ids" widget="many2many_tags"/>
-                    <field name="hard_dispatch_id"/>
                     <field name="actual_engineer_id_code" readonly="1"
                            context="{'show_actual_engineer_id': True}"/>
+                    <field name="pre_dispatch_ids" widget="many2many_tags"/>
+                    <field name="infinity_report_admin" invisible="1"/>
+                    <field name="hard_dispatch_id" readonly="not infinity_report_admin"/>
                     <field name="fse_accompany_ids" widget="many2many_tags"/>
                 </xpath>
                 <xpath expr="//field[@name='project_id']" position="after">
@@ -69,19 +71,21 @@
             </field>
         </record>
 
-        <!-- Add Dispatcher / Planned Engineer / Actual Engineer to the Task search & filter panel -->
+        <!-- Actual Engineer / Planned Engineer / Dispatcher on the Task search & filter panel -->
         <record id="view_task_search_form_inherit_infinity" model="ir.ui.view">
             <field name="name">project.task.search.inherit.infinity</field>
             <field name="model">project.task</field>
             <field name="inherit_id" ref="project.view_task_search_form"/>
             <field name="arch" type="xml">
                 <xpath expr="//search" position="inside">
-                    <field name="user_ids" string="Dispatcher"/>
+                    <field name="user_ids" string="Actual Engineer"/>
                     <field name="pre_dispatch_ids" string="Planned Engineer"/>
-                    <field name="hard_dispatch_id" string="Actual Engineer"/>
-                    <filter name="infinity_groupby_dispatcher" string="Dispatcher" context="{'group_by': 'user_ids'}"/>
+                    <field name="hard_dispatch_id" string="Dispatcher"/>
+                    <!-- filter names kept as they were, so saved favourites
+                         still find them; only what they say has changed -->
+                    <filter name="infinity_groupby_dispatcher" string="Actual Engineer" context="{'group_by': 'user_ids'}"/>
                     <filter name="infinity_groupby_pre_dispatch" string="Planned Engineer" context="{'group_by': 'pre_dispatch_ids'}"/>
-                    <filter name="infinity_groupby_hard_dispatch" string="Actual Engineer" context="{'group_by': 'hard_dispatch_id'}"/>
+                    <filter name="infinity_groupby_hard_dispatch" string="Dispatcher" context="{'group_by': 'hard_dispatch_id'}"/>
                 </xpath>
             </field>
         </record>

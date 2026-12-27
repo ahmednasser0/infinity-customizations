@@ -1,4 +1,5 @@
 from odoo import _, api, fields, models
+from odoo.exceptions import UserError
 
 
 class ProjectTask(models.Model):
@@ -6,13 +7,16 @@ class ProjectTask(models.Model):
 
     def web_save(self, vals, specification, next_id=None):
         """Hold the Timesheets tab to the rule account.analytic.line keeps:
-        time once saved is changed only by a Technical Report
-        Administrator. New lines go through - anybody logs time.
+        time once saved is changed only by the task's Dispatcher or a
+        Technical Report Administrator. New lines go through - anybody logs
+        time. And the Dispatcher is set only by an administrator.
 
         Only the rows this save changes or removes are looked at, so a save
         that moves nothing logged is not stopped by it.
         """
         from .account_analytic_line import _INFINITY_LOCKED_FIELDS
+        if 'hard_dispatch_id' in vals and not self.env['infinity.technical.report']._infinity_is_report_admin():
+            raise UserError(_('Only a Technical Report Administrator can set the Dispatcher.'))
         edited, removed = [], []
         for command in vals.get('timesheet_ids') or []:
             if not isinstance(command, (list, tuple)) or len(command) < 2:
@@ -28,11 +32,14 @@ class ProjectTask(models.Model):
             lines._infinity_refuse_saved_change()
         return super().web_save(vals, specification, next_id=next_id)
 
-    # Enable chatter tracking on the existing Dispatcher field (user_ids)
+    # Odoo's Assignees are the Actual Engineers: the users who make the
+    # visit. They were the Dispatcher until 1.27, and hard_dispatch_id below
+    # the Actual Engineer; the two were swapped then. Tasks made before that
+    # were left holding their values as they were.
     # NOTE: use an int sequence rather than tracking=True - on this Odoo
     # build passing the bare boolean breaks ir.model.fields reflection
     # (InvalidTextRepresentation: invalid input syntax for type integer: "true")
-    user_ids = fields.Many2many(tracking=10)
+    user_ids = fields.Many2many(string='Actual Engineer', tracking=10)
 
     pre_dispatch_ids = fields.Many2many(
         'hr.employee',
@@ -46,19 +53,42 @@ class ProjectTask(models.Model):
     # The number the visit was raised under. Typed here and read from the
     # Technical Report, so one visit carries one number wherever it is seen.
     # Numbered by the system as the task is made - see create() - and not
-    # typed: WO/00001. A sub-task is part of its parent's work order, so it
+    # typed: 0001-12-2026, a running number then the month and the year the
+    # task was made in. A sub-task is part of its parent's work order, so it
     # carries the parent's number, at any depth. Not copied, so a duplicated
     # task takes a number of its own - or its parent's, if it is a sub-task.
     work_order_no = fields.Char(
         string='Work Order No', readonly=True, copy=False, index='btree_not_null')
 
+    # Who dispatched the visit. Set only by a Technical Report Administrator
+    # - see web_save - and the dispatcher is the one who corrects the time
+    # logged on the task (account_analytic_line.py).
     hard_dispatch_id = fields.Many2one(
         'hr.employee',
-        string='Actual Engineer',
-        help='Hard Dispatch Assignee',
+        string='Dispatcher',
+        help='Who dispatched the visit. Set by a Technical Report Administrator.',
         tracking=30,
     )
-    # The Actual Engineer's own ID, filled in as soon as one is chosen above
+    infinity_report_admin = fields.Boolean(
+        string='Technical Report Administrator',
+        compute='_compute_infinity_report_admin')
+
+    @api.depends_context('uid')
+    def _compute_infinity_report_admin(self):
+        self.infinity_report_admin = self.env['infinity.technical.report']._infinity_is_report_admin()
+
+    def _infinity_engineers(self):
+        """The Actual Engineers as employees: for each engineer user, their
+        employee in the task's company, or their first one."""
+        self.ensure_one()
+        employees = self.env['hr.employee']
+        for user in self.sudo().user_ids:
+            own = user.employee_ids
+            employees |= own.filtered(
+                lambda employee: employee.company_id == self.company_id)[:1] or own[:1]
+        return employees
+
+    # The first Actual Engineer's own ID, filled in as soon as one is chosen
     # and not editable by hand. It stays a Many2one to hr.employee - the view
     # passes show_actual_engineer_id so it displays the code rather than the
     # name (see hr_employee.py).
@@ -69,11 +99,11 @@ class ProjectTask(models.Model):
         store=True,
     )
 
-    @api.depends('hard_dispatch_id', 'hard_dispatch_id.actual_engineer_ids')
+    @api.depends('user_ids', 'user_ids.employee_ids.actual_engineer_ids')
     def _compute_actual_engineer_id_code(self):
         for task in self:
-            engineer = task.hard_dispatch_id
-            task.actual_engineer_id_code = engineer if engineer.actual_engineer_ids else False
+            engineer = task._infinity_engineers().filtered('actual_engineer_ids')[:1]
+            task.actual_engineer_id_code = engineer or False
 
     # More than one engineer can go along on a visit, so this is a list.
     # Its own relation table, named like the Planned Engineer one above.

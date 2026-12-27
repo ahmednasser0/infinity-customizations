@@ -246,13 +246,14 @@
                             </group>
                         </group>
                         <group>
-                            <!-- who went -->
+                            <!-- who went, and who sent them -->
                             <group>
-                                <field name="task_hard_dispatch_id"/>
+                                <field name="task_user_ids" widget="many2many_tags"/>
                                 <field name="task_actual_engineer_id_code" readonly="1"
                                        context="{'show_actual_engineer_id': True}"/>
                                 <field name="task_fse_accompany_ids" readonly="1"
                                        widget="many2many_tags"/>
+                                <field name="task_hard_dispatch_id"/>
                             </group>
                             <!-- and what this report is -->
                             <group>

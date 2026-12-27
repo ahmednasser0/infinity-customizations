@@ -89,8 +89,8 @@ class AccountAnalyticLine(models.Model):
     # Anybody may log time on a task. What they may not do is change time
     # that was logged and saved before - theirs or anyone else's: hours,
     # date, description, who or what it was for, or delete it. That is for
-    # a Technical Report Administrator only, and whoever else tries is told
-    # to ask one.
+    # the task's Dispatcher, or a Technical Report Administrator, and whoever
+    # else tries is told to ask the dispatcher.
     #
     # Held at the screens' own save - the form, the list, the task's
     # Timesheets tab, the grid - rather than on every write, because Odoo
@@ -100,21 +100,30 @@ class AccountAnalyticLine(models.Model):
     # Deleting is held everywhere: nothing of Odoo's own deletes logged time.
 
     def _infinity_may_change_saved(self):
-        """Whether the current user may change saved lines."""
-        return self.env.su or self.env.user.has_group(
-            'infinity.group_technical_report_admin')
+        """Whether the current user may change these saved lines: as the
+        Dispatcher of every task they are on, or as a Technical Report
+        Administrator."""
+        user = self.env.user
+        if self.env.su or user.has_group('infinity.group_technical_report_admin'):
+            return True
+        return all(line.task_id.sudo().hard_dispatch_id.user_id == user for line in self)
 
     def _infinity_refuse_saved_change(self):
         """Refuse to change lines that were saved before this request -
-        unless the user is a Technical Report Administrator."""
+        unless the user is their task's Dispatcher or a Technical Report
+        Administrator."""
         saved = self.filtered(
             lambda line: line.id and line.create_date
             and line.create_date != self.env.cr.now())
         if not saved or saved._infinity_may_change_saved():
             return
+        dispatchers = saved.task_id.sudo().hard_dispatch_id
         raise UserError(_(
             'This time was already logged and saved, so it cannot be changed '
-            'or deleted. Contact the admin to correct it.'))
+            'or deleted. Contact the dispatcher of the task to correct it: '
+            '%(dispatchers)s.',
+            dispatchers=', '.join(dispatchers.mapped('name'))
+            or _('the task has no dispatcher - ask the admin')))
 
     def write(self, vals):
         if self.env.context.get('infinity_user_edit') and any(
@@ -138,7 +147,7 @@ class AccountAnalyticLine(models.Model):
 
     def grid_update_cell(self, *args, **kwargs):
         """Lowering a cell in the timesheet grid takes time off what was
-        logged, which is the admin's to do. Raising it logs more, which
+        logged, which is the dispatcher's to do. Raising it logs more, which
         anybody may."""
         domain = kwargs.get('domain', args[0] if args else None)
         value = kwargs.get('value', args[2] if len(args) > 2 else None)
