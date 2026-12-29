@@ -244,12 +244,23 @@ class ProjectTask(models.Model):
             task.infinity_planned_user_ids = task.sudo().pre_dispatch_ids.user_id
 
     def _search_infinity_planned_user_ids(self, operator, value):
-        if operator not in ('in', '='):
+        # Odoo 19 hands 'in' / 'not in' with the ids as a collection of its
+        # own (an OrderedSet, which is not a set), and may still hand '='
+        # with a single id from older domains
+        if operator in ('=', '!='):
+            operator = 'in' if operator == '=' else 'not in'
+        if operator not in ('in', 'not in'):
             raise UserError(_('Planned Engineer Users can only be searched by user.'))
-        ids = value if isinstance(value, (list, tuple, set)) else [value]
+        if isinstance(value, models.BaseModel):
+            ids = value.ids
+        elif isinstance(value, (str, bytes)) or not hasattr(value, '__iter__'):
+            ids = [value]
+        else:
+            ids = list(value)
+        ids = [uid for uid in ids if isinstance(uid, int) and uid]
         employees = self.env['hr.employee'].sudo().with_context(active_test=False).search(
-            [('user_id', 'in', [uid for uid in ids if uid])])
-        return [('pre_dispatch_ids', 'in', employees.ids)]
+            [('user_id', 'in', ids)]) if ids else self.env['hr.employee']
+        return [('pre_dispatch_ids', operator, employees.ids)]
 
     def _infinity_tell_planned(self, before):
         """Tell the engineers newly planned on these tasks, and let them
