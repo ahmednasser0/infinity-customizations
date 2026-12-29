@@ -8,8 +8,8 @@ class ProjectTask(models.Model):
     # --- What the Infinity role lets a person do on a task ----------------
     # A User writes nothing on a task - see models/res_users.py for the
     # roles - with two exceptions: the time they log, and putting
-    # themselves on it as Actual Engineer once a dispatcher has planned them
-    # on it, which is the button "Add me as Actual Engineer". They create no
+    # themselves in its Actual Engineer while it has none, once a
+    # dispatcher has planned them on it. They create no
     # task and delete none. A Dispatcher sees every task and creates them,
     # and changes the ones they are the Dispatcher of; an Administrator
     # changes any.
@@ -72,21 +72,38 @@ class ProjectTask(models.Model):
     @api.depends('pre_dispatch_ids', 'user_ids')
     @api.depends_context('uid')
     def _compute_infinity_can_assign_me(self):
-        user = self.env.user
-        mine = user.sudo().employee_ids
+        """Whether the current user may put themselves in this task's
+        Actual Engineer: planned on it, and nobody taken it yet."""
+        mine = self.env.user.sudo().employee_ids
         for task in self:
             task.infinity_can_assign_me = bool(
-                mine & task.sudo().pre_dispatch_ids and user not in task.user_ids)
+                mine & task.sudo().pre_dispatch_ids and not task._origin.user_ids)
 
-    def action_infinity_assign_me(self):
-        """Put the current user on these tasks as Actual Engineer - where a
-        dispatcher has planned them on it, and only then."""
+    def _infinity_self_assign_ok(self, commands):
+        """Whether these user_ids commands do no more than put the current
+        user, alone, into the empty Actual Engineer of tasks they are
+        planned on."""
+        uid = self.env.uid
         for task in self:
             if not task.infinity_can_assign_me:
-                raise UserError(_(
-                    'You can only add yourself as Actual Engineer on a task '
-                    'you are planned on. Ask the dispatcher to plan you on it.'))
-            task.sudo().write({'user_ids': [(4, self.env.uid)]})
+                return False
+            ids = set(task.user_ids.ids)
+            for command in commands or []:
+                if not isinstance(command, (list, tuple)):
+                    return False
+                code = command[0]
+                if code == 4:
+                    ids.add(command[1])
+                elif code == 3:
+                    ids.discard(command[1])
+                elif code == 6:
+                    ids = set(command[2] or [])
+                elif code == 5:
+                    ids = set()
+                else:
+                    return False
+            if ids != {uid}:
+                return False
         return True
 
     _INFINITY_TASK_OPEN = {'timesheet_ids'}
@@ -95,7 +112,8 @@ class ProjectTask(models.Model):
     def _get_view(self, view_id=None, view_type='form', **options):
         """Lock every field of a task's form for a User, the time they log
         apart - the way infinity.technical.report locks a closed report.
-        And point every My Tasks filter at infinity_engineer_user_ids."""
+        And have every My Tasks filter read the Planned Engineers too - see
+        ir_actions.py."""
         arch, view = super()._get_view(view_id, view_type, **options)
         if view_type == 'search':
             from .ir_actions import infinity_my_tasks_domain
@@ -112,18 +130,27 @@ class ProjectTask(models.Model):
             current = (node.get('readonly') or '').strip()
             if current in ('1', 'True', 'true'):
                 continue
-            node.set('readonly', '(%s) or infinity_task_locked' % current
-                     if current else 'infinity_task_locked')
-        if nodes and not arch.xpath("//field[@name='infinity_task_locked']"):
-            holder = nodes[0].getparent()
-            holder.insert(holder.index(nodes[0]), arch.makeelement(
-                'field', {'name': 'infinity_task_locked', 'invisible': '1'}))
+            # the Actual Engineer stays open to a planned engineer while
+            # nobody has taken the task
+            lock = ('(infinity_task_locked and not infinity_can_assign_me)'
+                    if node.get('name') == 'user_ids' else 'infinity_task_locked')
+            node.set('readonly', '(%s) or %s' % (current, lock) if current else lock)
+        for flag in ('infinity_task_locked', 'infinity_can_assign_me'):
+            if nodes and not arch.xpath("//field[@name='%s']" % flag):
+                holder = nodes[0].getparent()
+                holder.insert(holder.index(nodes[0]), arch.makeelement(
+                    'field', {'name': flag, 'invisible': '1'}))
         return arch, view
 
     def _infinity_refuse_task_edit(self, vals=None):
         """Refuse a create (vals None, on an empty recordset) or a change
         the user's role does not allow."""
         if vals is not None and not (set(vals) - self._INFINITY_TASK_OPEN):
+            return
+        # a planned engineer putting themselves in the empty Actual Engineer
+        if (vals is not None and self and 'user_ids' in vals
+                and not (set(vals) - self._INFINITY_TASK_OPEN - {'user_ids'})
+                and self._infinity_self_assign_ok(vals['user_ids'])):
             return
         if not self:
             if self._infinity_may_create_tasks():
@@ -201,25 +228,28 @@ class ProjectTask(models.Model):
         tracking=20,
     )
 
-    # --- Whose My Tasks a task is in ----------------------------------------
-    # Odoo's My Tasks - in Project and in Field Service - lists the tasks a
-    # user is an Assignee of, which here is the Actual Engineer. A visit is
-    # also the Planned Engineers' to see before anyone has taken it: while a
-    # task has no Actual Engineer it is in the My Tasks of everyone planned
-    # on it; once it has one - set by the dispatcher, or by an engineer
-    # adding themselves - it is in theirs only. My Tasks is pointed at this
-    # field instead of the Assignees: see _get_view below and
-    # ir_actions.py.
-    infinity_engineer_user_ids = fields.Many2many(
-        'res.users', 'project_task_infinity_engineer_rel', 'task_id', 'user_id',
-        string='Engineers', compute='_compute_infinity_engineer_user_ids',
-        store=True, help='Whose My Tasks this task is in: its Actual '
-        'Engineers, or while it has none, its Planned Engineers.')
+    # The users of the Planned Engineers, for My Tasks to search by - see
+    # ir_actions.py. Not stored and not on any screen: it reads Planned
+    # Engineer as it stands. It exists because Planned Engineer holds
+    # employees, and only HR may read employees: a search reaching into
+    # them would fail for every engineer, so this answers it as superuser.
+    infinity_planned_user_ids = fields.Many2many(
+        'res.users', string='Planned Engineer Users',
+        compute='_compute_infinity_planned_user_ids',
+        search='_search_infinity_planned_user_ids')
 
-    @api.depends('user_ids', 'pre_dispatch_ids', 'pre_dispatch_ids.user_id')
-    def _compute_infinity_engineer_user_ids(self):
+    @api.depends('pre_dispatch_ids', 'pre_dispatch_ids.user_id')
+    def _compute_infinity_planned_user_ids(self):
         for task in self:
-            task.infinity_engineer_user_ids = task.user_ids or task.pre_dispatch_ids.user_id
+            task.infinity_planned_user_ids = task.sudo().pre_dispatch_ids.user_id
+
+    def _search_infinity_planned_user_ids(self, operator, value):
+        if operator not in ('in', '='):
+            raise UserError(_('Planned Engineer Users can only be searched by user.'))
+        ids = value if isinstance(value, (list, tuple, set)) else [value]
+        employees = self.env['hr.employee'].sudo().with_context(active_test=False).search(
+            [('user_id', 'in', [uid for uid in ids if uid])])
+        return [('pre_dispatch_ids', 'in', employees.ids)]
 
     def _infinity_tell_planned(self, before):
         """Tell the engineers newly planned on these tasks, and let them
@@ -234,7 +264,7 @@ class ProjectTask(models.Model):
                 continue
             task.message_subscribe(partner_ids=partners.ids)
             task.message_post(
-                body=_('You are planned on this task. Open it and add yourself as '
+                body=_('You are planned on this task. Open it and put yourself in '
                        'Actual Engineer if you are taking it: %s', task.display_name),
                 partner_ids=partners.ids,
                 message_type='comment', subtype_xmlid='mail.mt_note')

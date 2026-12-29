@@ -24,16 +24,6 @@
                     <field name="work_order_no" readonly="1"/>
                 </xpath>
 
-                <!-- A User planned on the task puts themselves on it as
-                     Actual Engineer from here: the form is otherwise closed
-                     to them - see project_task.py -->
-                <xpath expr="//header" position="inside">
-                    <field name="infinity_can_assign_me" invisible="1"/>
-                    <button name="action_infinity_assign_me" type="object"
-                            string="Add me as Actual Engineer" class="btn-primary"
-                            invisible="not infinity_can_assign_me"/>
-                </xpath>
-
                 <!-- Smart buttons to open this task's Agreement / Visit History records -->
                 <xpath expr="//div[hasclass('oe_button_box')]" position="inside">
                     <!-- Visits of the selected type this project has had for
