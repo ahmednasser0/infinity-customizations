@@ -1,5 +1,9 @@
+import logging
+
 from odoo import _, api, fields, models
 from odoo.exceptions import UserError
+
+_logger = logging.getLogger(__name__)
 
 
 class ProjectTask(models.Model):
@@ -195,6 +199,18 @@ class ProjectTask(models.Model):
         that moves nothing logged is not stopped by it.
         """
         from .account_analytic_line import _INFINITY_LOCKED_FIELDS
+        # Diagnostic, while "Actual Engineer comes back empty" is being
+        # found: what a save asks for the Actual Engineer, and what the
+        # checks below make of it. Grep the log for "infinity: assign".
+        if self and 'user_ids' in vals:
+            _logger.info(
+                'infinity: assign web_save uid=%s role=%s tasks=%s vals_keys=%s '
+                'user_ids=%r before=%s can_assign_me=%s may_edit=%s self_assign_ok=%s',
+                self.env.uid, self.env.user._infinity_role(), self.ids, sorted(vals),
+                vals.get('user_ids'), [task.user_ids.ids for task in self],
+                [task.infinity_can_assign_me for task in self],
+                self._infinity_may_edit_tasks(),
+                self._infinity_self_assign_ok(vals.get('user_ids')))
         if vals or not self:
             # a new task is a create, whatever it carries
             self._infinity_refuse_task_edit(vals if self else None)
@@ -752,6 +768,9 @@ class ProjectTask(models.Model):
             self._infinity_tell_planned(planned)
         if 'user_ids' in vals:
             self._infinity_settle_planned()
+            _logger.info('infinity: assign write uid=%s tasks=%s user_ids=%r after=%s',
+                         self.env.uid, self.ids, vals.get('user_ids'),
+                         [task.user_ids.ids for task in self])
         # only the tasks whose parent actually changed: a write that hands
         # back the same parent - or no parent to a task that had none - is
         # not a move, and must not cost a task its number
