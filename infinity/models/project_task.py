@@ -510,7 +510,19 @@ class ProjectTask(models.Model):
 
     @api.model_create_multi
     def create(self, vals_list):
+        # A Dispatcher works only on the tasks they dispatch (see
+        # security/infinity_rules.xml), so a task one of them makes names
+        # them as its Dispatcher unless they name somebody: otherwise it
+        # would be gone from them the moment it was made.
+        mine = self.env['hr.employee']
+        if (not self.env.su and self.env.user._infinity_role() == 'dispatcher'
+                and 'default_hard_dispatch_id' not in self.env.context):
+            mine = self.env.user.sudo().employee_ids.filtered(
+                lambda employee: employee.company_id == self.env.company)[:1] \
+                or self.env.user.sudo().employee_ids[:1]
         for vals in vals_list:
+            if mine and not vals.get('hard_dispatch_id'):
+                vals['hard_dispatch_id'] = mine.id
             if not vals.get('work_order_no'):
                 parent_id = vals.get('parent_id') or (
                     'parent_id' not in vals and self.env.context.get('default_parent_id'))
