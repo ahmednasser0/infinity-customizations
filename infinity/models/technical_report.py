@@ -433,6 +433,13 @@ class TechnicalReport(models.Model):
             report.infinity_buttons_locked = bool(
                 not admin and not report._infinity_is_dispatcher())
 
+    def _infinity_is_actual(self):
+        """Whether the current user is an Actual Engineer of this report's
+        task: they fill its report in as any engineer does, whatever their
+        role."""
+        self.ensure_one()
+        return self.env.user in self.task_id.sudo().user_ids
+
     def _infinity_is_dispatcher(self):
         """Whether the current user is the Dispatcher set on this report's
         task. A Dispatcher sees every task's report, and acts only on the
@@ -453,14 +460,15 @@ class TechnicalReport(models.Model):
         string='Spare Parts Requested Locked',
         compute='_compute_infinity_spares_locked')
 
-    @api.depends('visit_closed', 'task_id.hard_dispatch_id')
+    @api.depends('visit_closed', 'task_id.hard_dispatch_id', 'task_id.user_ids')
     @api.depends_context('uid')
     def _compute_infinity_spares_locked(self):
         admin = self._infinity_is_report_admin()
         dispatcher = self.env.user._infinity_role() == 'dispatcher'
         for report in self:
             own = report._infinity_is_dispatcher()
-            other_dispatcher = dispatcher and not own
+            # a Dispatcher who is the task's engineer is one like any other
+            other_dispatcher = dispatcher and not own and not report._infinity_is_actual()
             report.infinity_requested_locked = bool(not admin and other_dispatcher)
             report.infinity_spares_locked = bool(not admin and not own and (
                 report.visit_closed or other_dispatcher))
@@ -488,7 +496,7 @@ class TechnicalReport(models.Model):
     infinity_report_locked = fields.Boolean(
         string='Locked', compute='_compute_infinity_report_locked')
 
-    @api.depends('visit_closed', 'task_id.hard_dispatch_id')
+    @api.depends('visit_closed', 'task_id.hard_dispatch_id', 'task_id.user_ids')
     @api.depends_context('uid')
     def _compute_infinity_report_locked(self):
         admin = self._infinity_is_report_admin()
@@ -496,9 +504,10 @@ class TechnicalReport(models.Model):
         for report in self:
             report.infinity_report_locked = bool(not admin and (
                 report.visit_closed
-                # a Dispatcher reads every report, and fills in only those
-                # of the tasks they dispatch
-                or (dispatcher and not report._infinity_is_dispatcher())))
+                # a Dispatcher fills in the reports of the tasks they
+                # dispatch, and of those they are the engineer of
+                or (dispatcher and not report._infinity_is_dispatcher()
+                    and not report._infinity_is_actual())))
 
     # The two spare part tables have a lock of their own: after the
     # close-out they stay open to a Dispatcher and an Administrator - parts

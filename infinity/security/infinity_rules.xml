@@ -4,7 +4,9 @@
          the task's Dispatcher field - and, like any engineer, the ones they
          are the Actual Engineer of or are planned on while nobody has taken
          them. They change only the ones they dispatch, apart from putting
-         themselves in the empty Actual Engineer of one they are planned on.
+         themselves in the empty Actual Engineer of one they are planned on;
+         and the Technical Report of one they are the Actual Engineer of
+         they fill in as any engineer does.
          An Administrator sees and changes every task. Each is a rule for
          seeing and a rule for changing.
 
@@ -21,7 +23,7 @@
     <record id="rule_task_dispatcher_own" model="ir.rule">
         <field name="name">Infinity: a Dispatcher changes only the tasks they dispatch</field>
         <field name="model_id" ref="project.model_project_task"/>
-        <field name="domain_force">['|', ('infinity_dispatcher_user_id', '=', user.id), '&amp;', ('user_ids', '=', False), ('infinity_planned_user_ids', 'in', user.id)] if user.has_group('infinity.group_infinity_dispatcher') and not user.has_group('infinity.group_technical_report_admin') else [(1, '=', 1)]</field>
+        <field name="domain_force">['|', '|', ('infinity_dispatcher_user_id', '=', user.id), ('user_ids', 'in', user.id), '&amp;', ('user_ids', '=', False), ('infinity_planned_user_ids', 'in', user.id)] if user.has_group('infinity.group_infinity_dispatcher') and not user.has_group('infinity.group_technical_report_admin') else [(1, '=', 1)]</field>
         <field name="perm_read" eval="False"/>
         <field name="perm_write" eval="True"/>
         <field name="perm_create" eval="True"/>
@@ -31,7 +33,7 @@
     <record id="rule_report_dispatcher_own" model="ir.rule">
         <field name="name">Infinity: a Dispatcher changes only the reports of the tasks they dispatch</field>
         <field name="model_id" ref="model_infinity_technical_report"/>
-        <field name="domain_force">[('task_id.infinity_dispatcher_user_id', '=', user.id)] if user.has_group('infinity.group_infinity_dispatcher') and not user.has_group('infinity.group_technical_report_admin') else [(1, '=', 1)]</field>
+        <field name="domain_force">['|', ('task_id.infinity_dispatcher_user_id', '=', user.id), ('task_id.user_ids', 'in', user.id)] if user.has_group('infinity.group_infinity_dispatcher') and not user.has_group('infinity.group_technical_report_admin') else [(1, '=', 1)]</field>
         <field name="perm_read" eval="False"/>
         <field name="perm_write" eval="True"/>
         <field name="perm_create" eval="True"/>
@@ -41,7 +43,7 @@
     <record id="rule_spare_requested_dispatcher_own" model="ir.rule">
         <field name="name">Infinity: a Dispatcher changes only the spare parts of the tasks they dispatch</field>
         <field name="model_id" ref="model_infinity_technical_report_spare_requested"/>
-        <field name="domain_force">[('report_id.task_id.infinity_dispatcher_user_id', '=', user.id)] if user.has_group('infinity.group_infinity_dispatcher') and not user.has_group('infinity.group_technical_report_admin') else [(1, '=', 1)]</field>
+        <field name="domain_force">['|', ('report_id.task_id.infinity_dispatcher_user_id', '=', user.id), ('report_id.task_id.user_ids', 'in', user.id)] if user.has_group('infinity.group_infinity_dispatcher') and not user.has_group('infinity.group_technical_report_admin') else [(1, '=', 1)]</field>
         <field name="perm_read" eval="False"/>
         <field name="perm_write" eval="True"/>
         <field name="perm_create" eval="True"/>
@@ -51,7 +53,7 @@
     <record id="rule_spare_installed_dispatcher_own" model="ir.rule">
         <field name="name">Infinity: a Dispatcher changes only the parts fitted on the tasks they dispatch</field>
         <field name="model_id" ref="model_infinity_technical_report_spare_installed"/>
-        <field name="domain_force">[('report_id.task_id.infinity_dispatcher_user_id', '=', user.id)] if user.has_group('infinity.group_infinity_dispatcher') and not user.has_group('infinity.group_technical_report_admin') else [(1, '=', 1)]</field>
+        <field name="domain_force">['|', ('report_id.task_id.infinity_dispatcher_user_id', '=', user.id), ('report_id.task_id.user_ids', 'in', user.id)] if user.has_group('infinity.group_infinity_dispatcher') and not user.has_group('infinity.group_technical_report_admin') else [(1, '=', 1)]</field>
         <field name="perm_read" eval="False"/>
         <field name="perm_write" eval="True"/>
         <field name="perm_create" eval="True"/>
