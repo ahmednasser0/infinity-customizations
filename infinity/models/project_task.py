@@ -73,7 +73,15 @@ class ProjectTask(models.Model):
         return employees.filtered(
             lambda employee: employee.company_id == self.env.company)[:1] or employees[:1]
 
-    @api.depends('pre_dispatch_ids', 'user_ids')
+    # Not on 'user_ids', on purpose. The form keeps Actual Engineer open to
+    # a planned engineer only while this is true, and the web client asks
+    # again at the moment of saving - leaving out of the save any field it
+    # then finds read-only. Worked out again as they pick themselves, this
+    # turned false (the task no longer looked untaken), the field read-only,
+    # and the choice was dropped from the save without a word. So it answers
+    # for the task as saved, and keeps that answer while it is edited; the
+    # save itself is checked in _infinity_self_assign_ok.
+    @api.depends('pre_dispatch_ids')
     @api.depends_context('uid')
     def _compute_infinity_can_assign_me(self):
         """Whether the current user may put themselves in this task's
