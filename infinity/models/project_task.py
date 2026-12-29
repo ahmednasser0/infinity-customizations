@@ -94,8 +94,14 @@ class ProjectTask(models.Model):
     @api.model
     def _get_view(self, view_id=None, view_type='form', **options):
         """Lock every field of a task's form for a User, the time they log
-        apart - the way infinity.technical.report locks a closed report."""
+        apart - the way infinity.technical.report locks a closed report.
+        And point every My Tasks filter at infinity_engineer_user_ids."""
         arch, view = super()._get_view(view_id, view_type, **options)
+        if view_type == 'search':
+            from .ir_actions import infinity_my_tasks_domain
+            for node in arch.xpath('//filter[@domain]'):
+                node.set('domain', infinity_my_tasks_domain(node.get('domain')))
+            return arch, view
         if view_type != 'form':
             return arch, view
         nodes = arch.xpath('//field[not(ancestor::field)]')
@@ -194,6 +200,44 @@ class ProjectTask(models.Model):
         help='Pre Dispatch Assignees',
         tracking=20,
     )
+
+    # --- Whose My Tasks a task is in ----------------------------------------
+    # Odoo's My Tasks - in Project and in Field Service - lists the tasks a
+    # user is an Assignee of, which here is the Actual Engineer. A visit is
+    # also the Planned Engineers' to see before anyone has taken it: while a
+    # task has no Actual Engineer it is in the My Tasks of everyone planned
+    # on it; once it has one - set by the dispatcher, or by an engineer
+    # adding themselves - it is in theirs only. My Tasks is pointed at this
+    # field instead of the Assignees: see _get_view below and
+    # ir_actions.py.
+    infinity_engineer_user_ids = fields.Many2many(
+        'res.users', 'project_task_infinity_engineer_rel', 'task_id', 'user_id',
+        string='Engineers', compute='_compute_infinity_engineer_user_ids',
+        store=True, help='Whose My Tasks this task is in: its Actual '
+        'Engineers, or while it has none, its Planned Engineers.')
+
+    @api.depends('user_ids', 'pre_dispatch_ids', 'pre_dispatch_ids.user_id')
+    def _compute_infinity_engineer_user_ids(self):
+        for task in self:
+            task.infinity_engineer_user_ids = task.user_ids or task.pre_dispatch_ids.user_id
+
+    def _infinity_tell_planned(self, before):
+        """Tell the engineers newly planned on these tasks, and let them
+        in: followers of the task, so they can open it wherever its project
+        is only open to those invited, and told in their inbox.
+
+        `before` is {task id: the Planned Engineers it had}."""
+        for task in self.sudo():
+            new = task.pre_dispatch_ids - before.get(task.id, self.env['hr.employee'])
+            partners = new.user_id.partner_id
+            if not partners:
+                continue
+            task.message_subscribe(partner_ids=partners.ids)
+            task.message_post(
+                body=_('You are planned on this task. Open it and add yourself as '
+                       'Actual Engineer if you are taking it: %s', task.display_name),
+                partner_ids=partners.ids,
+                message_type='comment', subtype_xmlid='mail.mt_note')
     # The number the visit was raised under. Typed here and read from the
     # Technical Report, so one visit carries one number wherever it is seen.
     # Numbered by the system as the task is made - see create() - and not
@@ -580,6 +624,7 @@ class ProjectTask(models.Model):
                 {'name': 'Agreement', 'task_id': task.id, 'report_type': 'agreement'},
                 {'name': 'Technical Report', 'task_id': task.id, 'report_type': 'technical_report'},
             ])
+        tasks._infinity_tell_planned({})
         return tasks
 
     def _infinity_work_order_for(self, parent_id):
@@ -606,7 +651,11 @@ class ProjectTask(models.Model):
         its sub-tasks with it. A sub-task made a task of its own again
         takes a new number: it is no longer part of that work order."""
         before = {task.id: task.parent_id for task in self} if 'parent_id' in vals else {}
+        planned = ({task.id: task.pre_dispatch_ids for task in self.sudo()}
+                   if 'pre_dispatch_ids' in vals else None)
         result = super().write(vals)
+        if planned is not None:
+            self._infinity_tell_planned(planned)
         # only the tasks whose parent actually changed: a write that hands
         # back the same parent - or no parent to a task that had none - is
         # not a move, and must not cost a task its number

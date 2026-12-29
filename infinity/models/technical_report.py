@@ -440,11 +440,18 @@ class TechnicalReport(models.Model):
         self.ensure_one()
         return self.task_id.sudo().hard_dispatch_id.user_id == self.env.user
 
-    # After the close-out the two spare part tables are a Dispatcher's and
-    # an Administrator's; a User, who could fill them in up to then, edits
-    # nothing of the report any more.
+    # The two spare part tables after the close-out:
+    #   Spare Parts Requested  still open to a User - parts go on being
+    #                          asked for once the visit is written up
+    #   Spare Parts Installed  the Dispatcher's and the Administrator's
+    # Before it, whoever fills the report in fills both. And a Dispatcher
+    # changes neither on a task they are not the Dispatcher of.
     infinity_spares_locked = fields.Boolean(
-        string='Spare Parts Locked', compute='_compute_infinity_spares_locked')
+        string='Spare Parts Installed Locked',
+        compute='_compute_infinity_spares_locked')
+    infinity_requested_locked = fields.Boolean(
+        string='Spare Parts Requested Locked',
+        compute='_compute_infinity_spares_locked')
 
     @api.depends('visit_closed', 'task_id.hard_dispatch_id')
     @api.depends_context('uid')
@@ -453,11 +460,10 @@ class TechnicalReport(models.Model):
         dispatcher = self.env.user._infinity_role() == 'dispatcher'
         for report in self:
             own = report._infinity_is_dispatcher()
+            other_dispatcher = dispatcher and not own
+            report.infinity_requested_locked = bool(not admin and other_dispatcher)
             report.infinity_spares_locked = bool(not admin and not own and (
-                report.visit_closed
-                # a Dispatcher changes only the reports of the tasks they
-                # dispatch, before the close-out as well
-                or dispatcher))
+                report.visit_closed or other_dispatcher))
 
     def _infinity_refuse_locked_button(self):
         locked = self.filtered('infinity_buttons_locked')
@@ -503,7 +509,7 @@ class TechnicalReport(models.Model):
     _INFINITY_OPEN_AFTER_CLOSE = {'spare_requested_ids', 'spare_installed_ids'}
     _INFINITY_LOCK_EXEMPT = {'infinity_report_locked', 'infinity_report_admin',
                              'infinity_buttons_locked', 'infinity_spares_locked',
-                             'visit_closed'}
+                             'infinity_requested_locked', 'visit_closed'}
 
     @api.model
     def _get_view(self, view_id=None, view_type='form', **options):
@@ -519,10 +525,11 @@ class TechnicalReport(models.Model):
             current = (node.get('readonly') or '').strip()
             if current in ('1', 'True', 'true'):
                 continue
-            # the spare part tables have a lock of their own
-            lock = ('infinity_spares_locked'
-                    if node.get('name') in self._INFINITY_OPEN_AFTER_CLOSE
-                    else 'infinity_report_locked')
+            # the spare part tables have a lock each of their own
+            lock = {
+                'spare_requested_ids': 'infinity_requested_locked',
+                'spare_installed_ids': 'infinity_spares_locked',
+            }.get(node.get('name'), 'infinity_report_locked')
             node.set('readonly', '(%s) or %s' % (current, lock) if current else lock)
         return arch, view
 
@@ -545,25 +552,30 @@ class TechnicalReport(models.Model):
             status=dict(self._fields['task_status']._description_selection(
                 self.env)).get(locked[0].task_status, '')))
 
-    def _infinity_refuse_spares_edit(self):
-        if self.filtered(lambda report: report.report_type == 'technical_report'
-                         and report.infinity_spares_locked):
+    def _infinity_refuse_spares_edit(self, names):
+        reports = self.filtered(lambda report: report.report_type == 'technical_report')
+        if 'spare_requested_ids' in names and reports.filtered('infinity_requested_locked'):
             raise UserError(_(
-                'This Technical Report was closed out. Only a Dispatcher or '
-                'an Administrator can change its spare parts now.'))
+                'You are not the Dispatcher of this task, so you cannot change '
+                'its Spare Parts Requested.'))
+        if 'spare_installed_ids' in names and reports.filtered('infinity_spares_locked'):
+            raise UserError(_(
+                'Only the Dispatcher of the task or an Administrator can change '
+                'the Spare Parts Installed once the report is closed out.'))
 
     def web_save(self, vals, specification, next_id=None):
         if set(vals) - self._INFINITY_OPEN_AFTER_CLOSE:
             self._infinity_refuse_report_edit()
         if set(vals) & self._INFINITY_OPEN_AFTER_CLOSE:
-            self._infinity_refuse_spares_edit()
+            self._infinity_refuse_spares_edit(set(vals))
         return super().web_save(vals, specification, next_id=next_id)
 
     def web_save_multi(self, vals_list, specification):
         if any(set(vals) - self._INFINITY_OPEN_AFTER_CLOSE for vals in vals_list):
             self._infinity_refuse_report_edit()
-        if any(set(vals) & self._INFINITY_OPEN_AFTER_CLOSE for vals in vals_list):
-            self._infinity_refuse_spares_edit()
+        for vals in vals_list:
+            if set(vals) & self._INFINITY_OPEN_AFTER_CLOSE:
+                self._infinity_refuse_spares_edit(set(vals))
         return super().web_save_multi(vals_list, specification)
 
     def write(self, vals):
