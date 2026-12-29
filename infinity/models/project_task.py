@@ -1,9 +1,5 @@
-import logging
-
 from odoo import _, api, fields, models
 from odoo.exceptions import UserError
-
-_logger = logging.getLogger(__name__)
 
 
 class ProjectTask(models.Model):
@@ -91,11 +87,22 @@ class ProjectTask(models.Model):
             task.infinity_can_assign_me = bool(
                 mine & task.sudo().pre_dispatch_ids and not task._origin.user_ids)
 
-    def _infinity_self_assign_ok(self, commands):
-        """Whether these user_ids commands do no more than put the current
-        user, alone, into the empty Actual Engineer of tasks they are
-        planned on."""
+    _INFINITY_ASSIGN_FIELDS = {'user_ids', 'infinity_actual_engineer_id'}
+
+    def _infinity_self_assign_ok(self, vals):
+        """Whether these values do no more than put the current user, alone,
+        into the empty Actual Engineer of tasks they are planned on - given
+        as the Actual Engineer itself, or as the Assignees underneath."""
         uid = self.env.uid
+        if 'infinity_actual_engineer_id' in vals:
+            engineer = vals['infinity_actual_engineer_id']
+            if isinstance(engineer, (list, tuple)):
+                engineer = engineer[0] if engineer else False
+            if engineer != uid or not all(self.mapped('infinity_can_assign_me')):
+                return False
+        if 'user_ids' not in vals:
+            return True
+        commands = vals['user_ids']
         for task in self:
             if not task.infinity_can_assign_me:
                 return False
@@ -145,9 +152,9 @@ class ProjectTask(models.Model):
             # the Actual Engineer stays open to a planned engineer while
             # nobody has taken the task - offering them themselves only
             lock = 'infinity_task_locked'
-            if node.get('name') == 'user_ids':
+            if node.get('name') in self._INFINITY_ASSIGN_FIELDS:
                 lock = '(infinity_task_locked and not infinity_can_assign_me)'
-                usual = node.get('domain') or self._fields['user_ids'].domain or []
+                usual = node.get('domain') or self._fields[node.get('name')].domain or []
                 node.set('domain', "[('id', '=', uid)] if infinity_task_locked else %s"
                          % (usual if isinstance(usual, str) else repr(usual)))
             node.set('readonly', '(%s) or %s' % (current, lock) if current else lock)
@@ -164,9 +171,9 @@ class ProjectTask(models.Model):
         if vals is not None and not (set(vals) - self._INFINITY_TASK_OPEN):
             return
         # a planned engineer putting themselves in the empty Actual Engineer
-        if (vals is not None and self and 'user_ids' in vals
-                and not (set(vals) - self._INFINITY_TASK_OPEN - {'user_ids'})
-                and self._infinity_self_assign_ok(vals['user_ids'])):
+        if (vals is not None and self and set(vals) & self._INFINITY_ASSIGN_FIELDS
+                and not (set(vals) - self._INFINITY_TASK_OPEN - self._INFINITY_ASSIGN_FIELDS)
+                and self._infinity_self_assign_ok(vals)):
             return
         if not self:
             if self._infinity_may_create_tasks():
@@ -207,18 +214,6 @@ class ProjectTask(models.Model):
         that moves nothing logged is not stopped by it.
         """
         from .account_analytic_line import _INFINITY_LOCKED_FIELDS
-        # Diagnostic, while "Actual Engineer comes back empty" is being
-        # found: what a save asks for the Actual Engineer, and what the
-        # checks below make of it. Grep the log for "infinity: assign".
-        if self and 'user_ids' in vals:
-            _logger.info(
-                'infinity: assign web_save uid=%s role=%s tasks=%s vals_keys=%s '
-                'user_ids=%r before=%s can_assign_me=%s may_edit=%s self_assign_ok=%s',
-                self.env.uid, self.env.user._infinity_role(), self.ids, sorted(vals),
-                vals.get('user_ids'), [task.user_ids.ids for task in self],
-                [task.infinity_can_assign_me for task in self],
-                self._infinity_may_edit_tasks(),
-                self._infinity_self_assign_ok(vals.get('user_ids')))
         if vals or not self:
             # a new task is a create, whatever it carries
             self._infinity_refuse_task_edit(vals if self else None)
@@ -245,6 +240,29 @@ class ProjectTask(models.Model):
     # build passing the bare boolean breaks ir.model.fields reflection
     # (InvalidTextRepresentation: invalid input syntax for type integer: "true")
     user_ids = fields.Many2many(string='Actual Engineer', tracking=10)
+
+    # One Actual Engineer, chosen from a single box. Odoo's Assignees above
+    # is a Many2many that Odoo itself builds on - My Tasks, notifications,
+    # personal stages, the record rules here - and its type cannot be
+    # changed, so this stands in front of it on the form: it reads the
+    # first Assignee and writes back exactly one. Changed anywhere else,
+    # the Assignees are what it follows.
+    infinity_actual_engineer_id = fields.Many2one(
+        'res.users', string='Actual Engineer',
+        compute='_compute_infinity_actual_engineer_id',
+        inverse='_inverse_infinity_actual_engineer_id',
+        store=True, readonly=False, index='btree_not_null',
+        domain="[('share', '=', False), ('active', '=', True)]")
+
+    @api.depends('user_ids')
+    def _compute_infinity_actual_engineer_id(self):
+        for task in self:
+            task.infinity_actual_engineer_id = task.user_ids[:1]
+
+    def _inverse_infinity_actual_engineer_id(self):
+        for task in self:
+            if task.user_ids != task.infinity_actual_engineer_id:
+                task.user_ids = [(6, 0, task.infinity_actual_engineer_id.ids)]
 
     pre_dispatch_ids = fields.Many2many(
         'hr.employee',
@@ -776,9 +794,6 @@ class ProjectTask(models.Model):
             self._infinity_tell_planned(planned)
         if 'user_ids' in vals:
             self._infinity_settle_planned()
-            _logger.info('infinity: assign write uid=%s tasks=%s user_ids=%r after=%s',
-                         self.env.uid, self.ids, vals.get('user_ids'),
-                         [task.user_ids.ids for task in self])
         # only the tasks whose parent actually changed: a write that hands
         # back the same parent - or no parent to a task that had none - is
         # not a move, and must not cost a task its number
