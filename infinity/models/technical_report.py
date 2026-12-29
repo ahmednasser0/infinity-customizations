@@ -6,7 +6,7 @@ from markupsafe import Markup
 
 from odoo import _, api, fields, models
 from odoo.exceptions import UserError, ValidationError
-from odoo.tools import clean_context
+from odoo.tools import clean_context, html2plaintext
 
 
 
@@ -69,7 +69,7 @@ class TechnicalReport(models.Model):
     # archiving one would read as the task having none and a second would be
     # made in its place. project_task.py does that lookup, with
     # active_test=False.
-    active = fields.Boolean(string='Active', default=True)
+    active = fields.Boolean(string='Active', default=True, tracking=170)
 
     task_name = fields.Char(related='task_id.name', string='Task Name', readonly=True)
 
@@ -350,7 +350,7 @@ class TechnicalReport(models.Model):
     # was drawn up, which is not the same day, so the report carries a date of
     # its own for the engineer to set.
     report_date = fields.Date(
-        string='Date', default=fields.Date.context_today)
+        string='Date', default=fields.Date.context_today, tracking=10)
 
     # The day this visit counts as having happened. The engineer's own date
     # where there is one, and the day the task was raised otherwise - which
@@ -376,15 +376,15 @@ class TechnicalReport(models.Model):
     task_status = fields.Selection([
         ('done', 'Done'),
         ('in_complete', 'In Complete'),
-    ], string='Task Status')
+    ], string='Task Status', tracking=20)
 
     # --- When the visit began, and when it was closed out ------------------
     # Both are stamped by code and never typed. readonly is set here as well
     # as on the form on purpose: the attribute on the view only stops the
     # box on screen, this stops anything else that would write a time by
     # hand. A time somebody can edit is not a measurement, it is a claim.
-    visit_start = fields.Datetime(string='Visit Start', readonly=True, copy=False)
-    visit_end = fields.Datetime(string='Visit End', readonly=True, copy=False)
+    visit_start = fields.Datetime(string='Visit Start', readonly=True, copy=False, tracking=30)
+    visit_end = fields.Datetime(string='Visit End', readonly=True, copy=False, tracking=40)
 
     # What the form reads to grey itself out. A plain stored boolean, not a
     # computed one, and that is the whole point: a computed field would be
@@ -575,8 +575,11 @@ class TechnicalReport(models.Model):
         hour later does not move it: the visit did not end twice. Clearing
         the status does not clear it either, for the same reason.
         """
+        untracked = self._infinity_untracked_before(vals)
         if not vals.get('task_status'):
-            return super().write(vals)
+            result = super().write(vals)
+            self._infinity_log_untracked(untracked)
+            return result
 
         unstamped = self.filtered(lambda report: not report.visit_end)
         result = super().write(vals)
@@ -592,7 +595,63 @@ class TechnicalReport(models.Model):
         # Done or In Complete, the visit is over: whatever timer is still
         # running on its task stops, and the time goes onto the timesheet.
         self._infinity_stop_task_timers()
+        self._infinity_log_untracked(untracked)
         return result
+
+    # --- The chatter: everything done on the report -------------------------
+    # The fields a person fills in are tracked by Odoo itself (tracking= on
+    # each), and the spare parts log themselves (spare_parts.py). What
+    # Odoo's tracking cannot show - rich text and pictures - is written out
+    # here: the Technical Diagnosis as it now reads, and whether a signature
+    # was given, changed or taken away. And each button says what it did.
+
+    _INFINITY_UNTRACKED = ('technical_diagnosis', 'fse_signature', 'customer_signature')
+
+    def _infinity_untracked_before(self, vals):
+        """{report id: {field: value as it was}} for the untracked fields
+        this write touches."""
+        names = [name for name in self._INFINITY_UNTRACKED if name in vals]
+        if not names:
+            return {}
+        return {report.id: {name: report[name] for name in names}
+                for report in self}
+
+    def _infinity_log_untracked(self, before):
+        for report in self:
+            old = before.get(report.id)
+            if not old:
+                continue
+            rows = []
+            if 'technical_diagnosis' in old and (
+                    html2plaintext(old['technical_diagnosis'] or '').strip()
+                    != html2plaintext(report.technical_diagnosis or '').strip()):
+                text = html2plaintext(report.technical_diagnosis or '').strip()
+                rows.append(Markup('<li>%s</li>') % (
+                    _('Technical Diagnosis changed to: %s', text) if text
+                    else _('Technical Diagnosis cleared')))
+            for name in ('fse_signature', 'customer_signature'):
+                if name not in old or old[name] == report[name]:
+                    continue
+                label = report._fields[name].string
+                rows.append(Markup('<li>%s</li>') % (
+                    _('%s given', label) if report[name] and not old[name]
+                    else _('%s changed', label) if report[name]
+                    else _('%s removed', label)))
+            if rows:
+                report._infinity_post(Markup('<ul>%s</ul>') % Markup('').join(rows))
+
+    def _infinity_log_action(self, message):
+        for report in self:
+            report._infinity_post(message)
+
+    def _infinity_post(self, body):
+        """Post on the chatter as superuser, under the name of whoever did
+        it: posting asks for the right to change the record, and somebody
+        printing a report they may only read is still to be seen doing so."""
+        self.ensure_one()
+        self.sudo().message_post(
+            body=body, author_id=self.env.user.partner_id.id,
+            message_type='comment', subtype_xmlid='mail.mt_note')
 
     @api.onchange('task_status')
     def _onchange_task_status_started(self):
@@ -662,7 +721,9 @@ class TechnicalReport(models.Model):
                     continue
                 logged.append((user, hours, employee, None))
             if logged:
-                task.message_post(body=report._infinity_timer_note(logged))
+                note = report._infinity_timer_note(logged)
+                task.message_post(body=note)
+                report._infinity_post(note)
 
     def _infinity_log_timer(self, timer, task):
         """Put the time `timer` measured onto `task`'s timesheet, once for
@@ -751,7 +812,7 @@ class TechnicalReport(models.Model):
     # be the engineer's work, not every record the task carries.
     serial_number = fields.Char(
         string='Serial Number (S.N.)', compute='_compute_serial_number',
-        store=True, readonly=True, copy=False)
+        store=True, readonly=True, copy=False, tracking=180)
     # What the number was issued against. Kept so a number is never reissued
     # to the same engineer, and so next year's counting knows where to start.
     serial_engineer_id = fields.Many2one(
@@ -863,7 +924,7 @@ class TechnicalReport(models.Model):
     machine_serial_number = fields.Char(
         string='Printing Serial Number',
         compute='_compute_machine_serial_number', store=True,
-        readonly=True, index=True)
+        readonly=True, index=True, tracking=80)
     # Offered, not dictated. The contract's IT serial is put here when the
     # report is opened and there is nothing in it yet, and from then on it
     # belongs to the engineer standing in front of the machine - they can
@@ -875,7 +936,7 @@ class TechnicalReport(models.Model):
     # and Odoo recomputes by marking the field unknown first - so that read
     # is a recursion, not an answer. Filling it in from outside the compute
     # has no such problem.
-    it_serial_number = fields.Text(string='IT Serial Number')
+    it_serial_number = fields.Text(string='IT Serial Number', tracking=70)
 
     # The order's own serial has to be watched, not just which order it is:
     # the number is filled in later, when the machine goes out on a
@@ -915,10 +976,10 @@ class TechnicalReport(models.Model):
     # report carries, so it has to be kept.
     machine_model = fields.Text(
         string='Machine Model', compute='_compute_machine_details',
-        store=True, readonly=False)
+        store=True, readonly=False, tracking=90)
     manufacturer = fields.Text(
         string='Manufacturer', compute='_compute_machine_details',
-        store=True, readonly=False)
+        store=True, readonly=False, tracking=100)
 
     # Whether the machine answered for each of the two above, which is
     # what decides whether it is the engineer's to write. An answer that
@@ -992,10 +1053,10 @@ class TechnicalReport(models.Model):
 
     # All four are read off a meter that does not always land on a whole
     # number, so they are kept to two places rather than rounded on entry.
-    service_counter = fields.Float(string='Service Counter', digits=(16, 2))
-    total_counter = fields.Float(string='Total Counter', digits=(16, 2))
-    color_counter = fields.Float(string='Color', digits=(16, 2))
-    black_counter = fields.Float(string='Black', digits=(16, 2))
+    service_counter = fields.Float(string='Service Counter', digits=(16, 2), tracking=110)
+    total_counter = fields.Float(string='Total Counter', digits=(16, 2), tracking=120)
+    color_counter = fields.Float(string='Color', digits=(16, 2), tracking=130)
+    black_counter = fields.Float(string='Black', digits=(16, 2), tracking=140)
 
     def action_print_technical_report(self):
         """Open the printed report.
@@ -1019,6 +1080,7 @@ class TechnicalReport(models.Model):
         # printed from a list the report was never opened from, so the
         # serial is worked out again here too
         self._compute_machine_serial_number()
+        self._infinity_log_action(_('Technical Report printed.'))
         return self.env.ref(
             'infinity.action_report_technical_report').report_action(self)
 
@@ -1113,6 +1175,10 @@ class TechnicalReport(models.Model):
             else:
                 self._infinity_quote_new(lines)
         target = self._infinity_open_quotation() or self.sale_quotation_id
+        self._infinity_log_action(
+            _('Set to Quotation: %(count)s part(s) quoted on %(order)s.',
+              count=len(lines), order=target.name) if lines and target
+            else _('Set to Quotation pressed: nothing new to quote.'))
         return self._open_quotation(target) if target else False
 
     # --- The parts consumed under the contract, sent out --------------------
@@ -1214,14 +1280,22 @@ class TechnicalReport(models.Model):
             self._infinity_undeliver_lines(
                 self.spare_requested_ids.filtered('to_quotation'))
             self._infinity_redeliver_lines(self.spare_requested_ids)
+            self._infinity_log_action(_(
+                'Issue Contract Materials: transfer %s brought up to date.', waiting.name))
             return self._open_picking(waiting)
 
         lines = self._consumed_lines()
         if not lines:
             # nothing new to send: show the last one rather than nothing
             latest = self.delivery_picking_ids.sorted('id')[-1:]
+            self._infinity_log_action(_(
+                'Issue Contract Materials pressed: nothing new to send.'))
             return self._open_picking(latest) if latest else False
         picking = self._infinity_new_delivery(lines)
+        if picking:
+            self._infinity_log_action(_(
+                'Issue Contract Materials: %(count)s part(s) sent on transfer %(picking)s.',
+                count=len(lines), picking=picking.name))
         return self._open_picking(picking) if picking else False
 
     def _infinity_new_delivery(self, lines):
@@ -1761,13 +1835,13 @@ class TechnicalReport(models.Model):
     # line in bold, a table of readings. Odoo's editor grows with what is
     # written into it just as the plain text box did.
     technical_diagnosis = fields.Html(string='Technical Diagnosis')
-    work_time_hours = fields.Float(string='Work Time (Hours)')
-    travel_time_hours = fields.Float(string='Travel Time (Hours)')
+    work_time_hours = fields.Float(string='Work Time (Hours)', tracking=50)
+    travel_time_hours = fields.Float(string='Travel Time (Hours)', tracking=60)
 
     # --- Signed off -------------------------------------------------------
     fse_signature = fields.Binary(string='FSE Signature', attachment=True)
     customer_signature = fields.Binary(string='Customer Signature', attachment=True)
-    customer_comments = fields.Text(string='Customer Comments')
+    customer_comments = fields.Text(string='Customer Comments', tracking=150)
 
     def _infinity_print_text(self, field_name):
         """A plain-text field ready for the PDF, a paragraph per line, each
@@ -1884,7 +1958,7 @@ class TechnicalReport(models.Model):
     # is selected.
     agreement_sale_order_id = fields.Many2one(
         'sale.order', string='Sales Order',
-        compute='_compute_agreement_sale_order', store=True, readonly=False)
+        compute='_compute_agreement_sale_order', store=True, readonly=False, tracking=160)
 
     @api.depends('task_id.project_id', 'task_id.partner_id',
                  'task_id.project_id.partner_id')
