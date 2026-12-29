@@ -434,10 +434,11 @@ class TechnicalReport(models.Model):
                 not admin and not report._infinity_is_dispatcher())
 
     def _infinity_is_dispatcher(self):
-        """A Dispatcher by role, or the dispatcher set on this report's task."""
+        """Whether the current user is the Dispatcher set on this report's
+        task. A Dispatcher sees every task's report, and acts only on the
+        reports of the tasks they dispatch."""
         self.ensure_one()
-        return (self.env.user._infinity_role() == 'dispatcher'
-                or self.task_id.sudo().hard_dispatch_id.user_id == self.env.user)
+        return self.task_id.sudo().hard_dispatch_id.user_id == self.env.user
 
     # After the close-out the two spare part tables are a Dispatcher's and
     # an Administrator's; a User, who could fill them in up to then, edits
@@ -449,10 +450,14 @@ class TechnicalReport(models.Model):
     @api.depends_context('uid')
     def _compute_infinity_spares_locked(self):
         admin = self._infinity_is_report_admin()
+        dispatcher = self.env.user._infinity_role() == 'dispatcher'
         for report in self:
-            report.infinity_spares_locked = bool(
-                report.visit_closed and not admin
-                and not report._infinity_is_dispatcher())
+            own = report._infinity_is_dispatcher()
+            report.infinity_spares_locked = bool(not admin and not own and (
+                report.visit_closed
+                # a Dispatcher changes only the reports of the tasks they
+                # dispatch, before the close-out as well
+                or dispatcher))
 
     def _infinity_refuse_locked_button(self):
         locked = self.filtered('infinity_buttons_locked')
@@ -477,12 +482,17 @@ class TechnicalReport(models.Model):
     infinity_report_locked = fields.Boolean(
         string='Locked', compute='_compute_infinity_report_locked')
 
-    @api.depends('visit_closed')
+    @api.depends('visit_closed', 'task_id.hard_dispatch_id')
     @api.depends_context('uid')
     def _compute_infinity_report_locked(self):
         admin = self._infinity_is_report_admin()
+        dispatcher = self.env.user._infinity_role() == 'dispatcher'
         for report in self:
-            report.infinity_report_locked = bool(report.visit_closed and not admin)
+            report.infinity_report_locked = bool(not admin and (
+                report.visit_closed
+                # a Dispatcher reads every report, and fills in only those
+                # of the tasks they dispatch
+                or (dispatcher and not report._infinity_is_dispatcher())))
 
     # The two spare part tables have a lock of their own: after the
     # close-out they stay open to a Dispatcher and an Administrator - parts
@@ -517,19 +527,23 @@ class TechnicalReport(models.Model):
         return arch, view
 
     def _infinity_refuse_report_edit(self):
-        """No saving a closed-out Technical Report but as a Project
-        Administrator - for a save that does not come through the form."""
-        if self._infinity_is_report_admin():
-            return
-        closed = self.filtered(
+        """No saving a Technical Report the user's role keeps them out of -
+        closed out, or a task they are not the Dispatcher of - for a save
+        that does not come through the form."""
+        locked = self.filtered(
             lambda report: report.report_type == 'technical_report'
-            and report.visit_closed)
-        if closed:
+            and report.infinity_report_locked)
+        if not locked:
+            return
+        if not locked[0].visit_closed:
             raise UserError(_(
-                'This Technical Report was closed out as %(status)s and can '
-                'no longer be edited. Ask a Technical Report Administrator to change it.',
-                status=dict(self._fields['task_status']._description_selection(
-                    self.env)).get(closed[0].task_status, '')))
+                'You are not the Dispatcher of this task, so you can see its '
+                'Technical Report but not change it.'))
+        raise UserError(_(
+            'This Technical Report was closed out as %(status)s and can '
+            'no longer be edited. Ask a Technical Report Administrator to change it.',
+            status=dict(self._fields['task_status']._description_selection(
+                self.env)).get(locked[0].task_status, '')))
 
     def _infinity_refuse_spares_edit(self):
         if self.filtered(lambda report: report.report_type == 'technical_report'

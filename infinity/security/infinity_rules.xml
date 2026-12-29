@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <odoo>
-    <!-- A Dispatcher works on the tasks they dispatch, and no others: the
-         ones with them in the task's Dispatcher field. An Administrator
-         works on every task.
+    <!-- A Dispatcher sees every task, and changes - edits, creates,
+         deletes - only the ones they dispatch: the ones with them in the
+         task's Dispatcher field. An Administrator changes every task. The
+         rules are on writing only; reading is left to Odoo's own.
 
          Global rules, with no group, on purpose. A Dispatcher is a Project
          Administrator, and Project's own rule lets one of those see every
@@ -10,18 +11,45 @@
          Dispatchers would only add to that. A global rule is applied on top
          of whatever the groups allow, and it asks the user's role itself.
 
-         The task's Agreement and Technical Report go with it: a report
-         shows its task's fields, and a list of reports whose tasks cannot
-         be read would not open. -->
+         The task's Agreement and Technical Report, and their spare part
+         lines, go with it. -->
     <record id="rule_task_dispatcher_own" model="ir.rule">
-        <field name="name">Infinity: a Dispatcher works on the tasks they dispatch</field>
+        <field name="name">Infinity: a Dispatcher changes only the tasks they dispatch</field>
         <field name="model_id" ref="project.model_project_task"/>
         <field name="domain_force">[('hard_dispatch_id.user_id', '=', user.id)] if user.has_group('infinity.group_infinity_dispatcher') and not user.has_group('infinity.group_technical_report_admin') else [(1, '=', 1)]</field>
+        <field name="perm_read" eval="False"/>
+        <field name="perm_write" eval="True"/>
+        <field name="perm_create" eval="True"/>
+        <field name="perm_unlink" eval="True"/>
     </record>
 
     <record id="rule_report_dispatcher_own" model="ir.rule">
-        <field name="name">Infinity: a Dispatcher works on the reports of the tasks they dispatch</field>
+        <field name="name">Infinity: a Dispatcher changes only the reports of the tasks they dispatch</field>
         <field name="model_id" ref="model_infinity_technical_report"/>
         <field name="domain_force">[('task_id.hard_dispatch_id.user_id', '=', user.id)] if user.has_group('infinity.group_infinity_dispatcher') and not user.has_group('infinity.group_technical_report_admin') else [(1, '=', 1)]</field>
+        <field name="perm_read" eval="False"/>
+        <field name="perm_write" eval="True"/>
+        <field name="perm_create" eval="True"/>
+        <field name="perm_unlink" eval="True"/>
+    </record>
+
+    <record id="rule_spare_requested_dispatcher_own" model="ir.rule">
+        <field name="name">Infinity: a Dispatcher changes only the spare parts of the tasks they dispatch</field>
+        <field name="model_id" ref="model_infinity_technical_report_spare_requested"/>
+        <field name="domain_force">[('report_id.task_id.hard_dispatch_id.user_id', '=', user.id)] if user.has_group('infinity.group_infinity_dispatcher') and not user.has_group('infinity.group_technical_report_admin') else [(1, '=', 1)]</field>
+        <field name="perm_read" eval="False"/>
+        <field name="perm_write" eval="True"/>
+        <field name="perm_create" eval="True"/>
+        <field name="perm_unlink" eval="True"/>
+    </record>
+
+    <record id="rule_spare_installed_dispatcher_own" model="ir.rule">
+        <field name="name">Infinity: a Dispatcher changes only the parts fitted on the tasks they dispatch</field>
+        <field name="model_id" ref="model_infinity_technical_report_spare_installed"/>
+        <field name="domain_force">[('report_id.task_id.hard_dispatch_id.user_id', '=', user.id)] if user.has_group('infinity.group_infinity_dispatcher') and not user.has_group('infinity.group_technical_report_admin') else [(1, '=', 1)]</field>
+        <field name="perm_read" eval="False"/>
+        <field name="perm_write" eval="True"/>
+        <field name="perm_create" eval="True"/>
+        <field name="perm_unlink" eval="True"/>
     </record>
 </odoo>

@@ -10,8 +10,9 @@ class ProjectTask(models.Model):
     # roles - with two exceptions: the time they log, and putting
     # themselves on it as Actual Engineer once a dispatcher has planned them
     # on it, which is the button "Add me as Actual Engineer". They create no
-    # task and delete none. Dispatchers and Administrators work on tasks as
-    # Odoo lets a Project Administrator.
+    # task and delete none. A Dispatcher sees every task and creates them,
+    # and changes the ones they are the Dispatcher of; an Administrator
+    # changes any.
     #
     # Held at the screens' own save, as the timesheet rule is: what Odoo
     # itself writes on a task while a User works - the timer, the chatter -
@@ -23,13 +24,50 @@ class ProjectTask(models.Model):
         string='Can Add Me', compute='_compute_infinity_can_assign_me')
 
     @api.model
-    def _infinity_may_work_tasks(self):
-        """Whether the current user may create and edit tasks."""
+    def _infinity_may_create_tasks(self):
+        """Whether the current user may create tasks: a Dispatcher or an
+        Administrator."""
         return self.env.su or self.env.user._infinity_role() in ('dispatcher', 'admin')
 
+    def _infinity_may_edit_tasks(self):
+        """Whether the current user may change these tasks: an
+        Administrator any task, a Dispatcher the ones they are the
+        Dispatcher of - every task is theirs to see, only those to change
+        (security/infinity_rules.xml says the same to the database)."""
+        role = self.env.user._infinity_role()
+        if self.env.su or role == 'admin':
+            return True
+        if role != 'dispatcher':
+            return False
+        return all(not task._origin.id
+                   or task.sudo().hard_dispatch_id.user_id == self.env.user
+                   for task in self)
+
+    @api.depends('hard_dispatch_id')
     @api.depends_context('uid')
     def _compute_infinity_task_locked(self):
-        self.infinity_task_locked = not self._infinity_may_work_tasks()
+        for task in self:
+            task.infinity_task_locked = not task._infinity_may_edit_tasks()
+
+    @api.model
+    def default_get(self, fields_list):
+        """A Dispatcher's new task names them as its Dispatcher, as create()
+        does - shown on the form from the start."""
+        values = super().default_get(fields_list)
+        if 'hard_dispatch_id' in fields_list and not values.get('hard_dispatch_id'):
+            mine = self._infinity_dispatcher_employee()
+            if mine:
+                values['hard_dispatch_id'] = mine.id
+        return values
+
+    @api.model
+    def _infinity_dispatcher_employee(self):
+        """The current user's employee, when they are a Dispatcher."""
+        if self.env.su or self.env.user._infinity_role() != 'dispatcher':
+            return self.env['hr.employee']
+        employees = self.env.user.sudo().employee_ids
+        return employees.filtered(
+            lambda employee: employee.company_id == self.env.company)[:1] or employees[:1]
 
     @api.depends('pre_dispatch_ids', 'user_ids')
     @api.depends_context('uid')
@@ -77,10 +115,19 @@ class ProjectTask(models.Model):
         return arch, view
 
     def _infinity_refuse_task_edit(self, vals=None):
-        if self._infinity_may_work_tasks():
-            return
+        """Refuse a create (vals None, on an empty recordset) or a change
+        the user's role does not allow."""
         if vals is not None and not (set(vals) - self._INFINITY_TASK_OPEN):
             return
+        if not self:
+            if self._infinity_may_create_tasks():
+                return
+        elif self._infinity_may_edit_tasks():
+            return
+        if self.env.user._infinity_role() == 'dispatcher':
+            raise UserError(_(
+                'You are not the Dispatcher of this task, so you can see it '
+                'but not change it.'))
         raise UserError(_(
             'Only a Dispatcher can create or change a task. You can log your '
             'time on it, and add yourself as Actual Engineer once you are '
@@ -510,16 +557,13 @@ class ProjectTask(models.Model):
 
     @api.model_create_multi
     def create(self, vals_list):
-        # A Dispatcher works only on the tasks they dispatch (see
+        # A Dispatcher changes only the tasks they dispatch (see
         # security/infinity_rules.xml), so a task one of them makes names
         # them as its Dispatcher unless they name somebody: otherwise it
-        # would be gone from them the moment it was made.
+        # would be closed to them the moment it was made.
         mine = self.env['hr.employee']
-        if (not self.env.su and self.env.user._infinity_role() == 'dispatcher'
-                and 'default_hard_dispatch_id' not in self.env.context):
-            mine = self.env.user.sudo().employee_ids.filtered(
-                lambda employee: employee.company_id == self.env.company)[:1] \
-                or self.env.user.sudo().employee_ids[:1]
+        if 'default_hard_dispatch_id' not in self.env.context:
+            mine = self._infinity_dispatcher_employee()
         for vals in vals_list:
             if mine and not vals.get('hard_dispatch_id'):
                 vals['hard_dispatch_id'] = mine.id
