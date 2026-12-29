@@ -53,9 +53,15 @@
         </record>
 
         <!-- Menu: Contract Management (top-level tab inside the Project app, right after Tasks) -->
+        <!-- Dispatchers' and Administrators' only (an Administrator is a
+             Dispatcher too). Everyone else still reads contracts where
+             they are shown - the Agreement, the Technical Report, the Sales
+             Order's Contract Selection - but neither sees this menu nor
+             changes a contract. -->
         <menuitem id="menu_infinity_contract_configuration"
                   name="Contract Management"
                   parent="project.menu_main_pm"
+                  groups="infinity.group_infinity_dispatcher"
                   sequence="3"/>
 
         <menuitem id="menu_infinity_contract_types"
