@@ -51,6 +51,14 @@ class TechnicalReport(models.Model):
     _inherit = ['mail.thread']
     _description = 'Technical Report'
 
+    def _track_get_fields(self):
+        from .mail_tracking import infinity_track_fields
+        return infinity_track_fields(self, super()._track_get_fields())
+
+    def _mail_track_get_field_sequence(self, fname):
+        from .mail_tracking import infinity_track_sequence
+        return infinity_track_sequence(super()._mail_track_get_field_sequence(fname))
+
     name = fields.Char(string='Name', required=True, default='Agreement')
     task_id = fields.Many2one(
         'project.task', string='Task', required=True, ondelete='cascade')

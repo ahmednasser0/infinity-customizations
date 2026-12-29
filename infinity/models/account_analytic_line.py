@@ -125,17 +125,57 @@ class AccountAnalyticLine(models.Model):
             dispatchers=', '.join(dispatchers.mapped('name'))
             or _('the task has no dispatcher - ask the admin')))
 
+    # --- Time on a task, in the task's chatter ------------------------------
+    # The task's Timesheets tab is a list of lines, which the task's own
+    # tracking does not follow: each line says on its task what was logged,
+    # changed or deleted.
+
+    def _infinity_line_text(self):
+        self.ensure_one()
+        return _('%(employee)s, %(date)s, %(time)s%(name)s',
+                 employee=self.employee_id.name or self.user_id.name or '',
+                 date=self.date or '',
+                 time='%d:%02d' % divmod(round((self.unit_amount or 0) * 60), 60),
+                 name=(' - %s' % self.name) if self.name and self.name != '/' else '')
+
+    def _infinity_tell_task(self, message):
+        for line in self.sudo().filtered('task_id'):
+            line.task_id._infinity_post(message % line._infinity_line_text()
+                                        if '%s' in message else message)
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        lines = super().create(vals_list)
+        lines._infinity_tell_task(_('Time logged: %s'))
+        return lines
+
     def write(self, vals):
         if self.env.context.get('infinity_user_edit') and any(
                 name in vals for name in _INFINITY_LOCKED_FIELDS):
             self._infinity_refuse_saved_change()
-        return super().write(vals)
+        watched = any(name in vals for name in _INFINITY_LOCKED_FIELDS)
+        before = ({line.id: line._infinity_line_text() for line in self.sudo().filtered('task_id')}
+                  if watched else {})
+        result = super().write(vals)
+        for line in self.sudo().filtered(lambda line: line.id in before):
+            now = line._infinity_line_text()
+            if now != before[line.id]:
+                line.task_id._infinity_post(_(
+                    'Time changed: %(before)s → %(after)s',
+                    before=before[line.id], after=now))
+        return result
 
     def unlink(self):
         # a line with no time on it - a timer started and thrown away -
         # holds nothing anybody logged
         self.filtered('unit_amount')._infinity_refuse_saved_change()
-        return super().unlink()
+        gone = [(line.task_id, line._infinity_line_text())
+                for line in self.sudo().filtered('task_id')]
+        result = super().unlink()
+        for task, text in gone:
+            if task.exists():
+                task._infinity_post(_('Time deleted: %s', text))
+        return result
 
     def web_save(self, vals, specification, next_id=None):
         return super(AccountAnalyticLine, self.with_context(

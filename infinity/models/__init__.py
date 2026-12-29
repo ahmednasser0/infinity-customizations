@@ -1,3 +1,4 @@
+from . import mail_tracking
 from . import technical_report
 from . import project_task
 from . import project_task_type

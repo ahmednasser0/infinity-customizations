@@ -1,9 +1,18 @@
 from odoo import _, api, fields, models
 from odoo.exceptions import UserError, ValidationError
+from odoo.tools import html2plaintext
 
 
 class ProjectTask(models.Model):
     _inherit = 'project.task'
+
+    def _track_get_fields(self):
+        from .mail_tracking import infinity_track_fields
+        return infinity_track_fields(self, super()._track_get_fields())
+
+    def _mail_track_get_field_sequence(self, fname):
+        from .mail_tracking import infinity_track_sequence
+        return infinity_track_sequence(super()._mail_track_get_field_sequence(fname))
 
     # --- What the Infinity role lets a person do on a task ----------------
     # A User writes nothing on a task - see models/res_users.py for the
@@ -752,6 +761,14 @@ class ProjectTask(models.Model):
         tasks._infinity_tell_planned({})
         return tasks
 
+    def _infinity_post(self, body):
+        """Post a note on the task's chatter as superuser, under the name of
+        whoever did it - see infinity.technical.report._infinity_post."""
+        self.ensure_one()
+        self.sudo().message_post(
+            body=body, author_id=self.env.user.partner_id.id,
+            message_type='comment', subtype_xmlid='mail.mt_note')
+
     def _infinity_work_order_for(self, parent_id):
         """The Work Order No for a task under `parent_id`: the parent's own,
         or the next in the series for a task with no parent - or under a
@@ -778,7 +795,17 @@ class ProjectTask(models.Model):
         before = {task.id: task.parent_id for task in self} if 'parent_id' in vals else {}
         planned = ({task.id: task.pre_dispatch_ids for task in self.sudo()}
                    if 'pre_dispatch_ids' in vals else None)
+        described = ({task.id: html2plaintext(task.description or '').strip() for task in self}
+                     if 'description' in vals else None)
         result = super().write(vals)
+        if described is not None:
+            # rich text, which the chatter's tracking cannot show
+            for task in self:
+                text = html2plaintext(task.description or '').strip()
+                if text != described.get(task.id, ''):
+                    task._infinity_post(
+                        _('Description changed to: %s', text) if text
+                        else _('Description cleared'))
         if planned is not None:
             self._infinity_tell_planned(planned)
         if 'user_ids' in vals:
