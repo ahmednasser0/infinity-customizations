@@ -1,5 +1,5 @@
 from odoo import _, api, fields, models
-from odoo.exceptions import UserError
+from odoo.exceptions import UserError, ValidationError
 
 
 class ProjectTask(models.Model):
@@ -229,6 +229,29 @@ class ProjectTask(models.Model):
     # build passing the bare boolean breaks ir.model.fields reflection
     # (InvalidTextRepresentation: invalid input syntax for type integer: "true")
     user_ids = fields.Many2many(string='Actual Engineer', tracking=10)
+
+    # One Actual Engineer per task. The field stays Odoo's Assignees - a
+    # Many2many that My Tasks, notifications, personal stages and the
+    # record rules here are built on - but holds one person: picking a
+    # second on the form puts them in place of the first, and a save with
+    # two is refused from anywhere. Only a write of the field is checked,
+    # so an older task holding several is not stopped for anything else.
+    @api.onchange('user_ids')
+    def _onchange_infinity_one_engineer(self):
+        for task in self:
+            if len(task.user_ids) > 1:
+                added = task.user_ids - task._origin.user_ids
+                task.user_ids = (added or task.user_ids)[-1:]
+
+    @api.constrains('user_ids')
+    def _check_infinity_one_engineer(self):
+        for task in self:
+            if len(task.user_ids) > 1:
+                raise ValidationError(_(
+                    'A task has one Actual Engineer. %(task)s has %(engineers)s - '
+                    'keep one of them.',
+                    task=task.display_name,
+                    engineers=', '.join(task.user_ids.mapped('name'))))
 
     pre_dispatch_ids = fields.Many2many(
         'hr.employee',
