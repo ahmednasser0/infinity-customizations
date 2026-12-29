@@ -131,9 +131,13 @@ class ProjectTask(models.Model):
             if current in ('1', 'True', 'true'):
                 continue
             # the Actual Engineer stays open to a planned engineer while
-            # nobody has taken the task
-            lock = ('(infinity_task_locked and not infinity_can_assign_me)'
-                    if node.get('name') == 'user_ids' else 'infinity_task_locked')
+            # nobody has taken the task - offering them themselves only
+            lock = 'infinity_task_locked'
+            if node.get('name') == 'user_ids':
+                lock = '(infinity_task_locked and not infinity_can_assign_me)'
+                usual = node.get('domain') or self._fields['user_ids'].domain or []
+                node.set('domain', "[('id', '=', uid)] if infinity_task_locked else %s"
+                         % (usual if isinstance(usual, str) else repr(usual)))
             node.set('readonly', '(%s) or %s' % (current, lock) if current else lock)
         for flag in ('infinity_task_locked', 'infinity_can_assign_me'):
             if nodes and not arch.xpath("//field[@name='%s']" % flag):
@@ -269,6 +273,9 @@ class ProjectTask(models.Model):
 
         `before` is {task id: the Planned Engineers it had}."""
         for task in self.sudo():
+            if task.user_ids:
+                # already taken: planned engineers no longer see it
+                continue
             new = task.pre_dispatch_ids - before.get(task.id, self.env['hr.employee'])
             partners = new.user_id.partner_id
             if not partners:
@@ -279,6 +286,30 @@ class ProjectTask(models.Model):
                        'Actual Engineer if you are taking it: %s', task.display_name),
                 partner_ids=partners.ids,
                 message_type='comment', subtype_xmlid='mail.mt_note')
+            # and an activity each: it shows on the engineer's clock in the
+            # top bar whatever their notification setting, where a message
+            # set to be handled by email shows nothing in Odoo at all
+            for user in new.user_id:
+                task.activity_schedule(
+                    'mail.mail_activity_data_todo', user_id=user.id,
+                    summary=self._INFINITY_PLANNED_SUMMARY,
+                    note=_('Put yourself in Actual Engineer if you are taking this task.'))
+
+    _INFINITY_PLANNED_SUMMARY = 'Planned on this task'
+
+    def _infinity_settle_planned(self):
+        """Once a task has its Actual Engineer, the planned engineers'
+        activities are settled: done for whoever took it, gone for the rest,
+        who no longer see the task."""
+        Activity = self.env['mail.activity'].sudo()
+        for task in self.sudo().filtered('user_ids'):
+            activities = Activity.search([
+                ('res_model', '=', 'project.task'), ('res_id', '=', task.id),
+                ('summary', '=', self._INFINITY_PLANNED_SUMMARY)])
+            taken = activities.filtered(lambda activity: activity.user_id in task.user_ids)
+            (activities - taken).unlink()
+            if taken:
+                taken.action_feedback(feedback=_('Taken as Actual Engineer.'))
     # The number the visit was raised under. Typed here and read from the
     # Technical Report, so one visit carries one number wherever it is seen.
     # Numbered by the system as the task is made - see create() - and not
@@ -697,6 +728,8 @@ class ProjectTask(models.Model):
         result = super().write(vals)
         if planned is not None:
             self._infinity_tell_planned(planned)
+        if 'user_ids' in vals:
+            self._infinity_settle_planned()
         # only the tasks whose parent actually changed: a write that hands
         # back the same parent - or no parent to a task that had none - is
         # not a move, and must not cost a task its number

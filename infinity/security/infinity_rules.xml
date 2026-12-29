@@ -52,4 +52,20 @@
         <field name="perm_create" eval="True"/>
         <field name="perm_unlink" eval="True"/>
     </record>
+    <!-- A User - an engineer - sees only the tasks that are theirs: the
+         ones they are the Actual Engineer of, and the ones they are planned
+         on while nobody has taken them. Once another engineer takes a task
+         it is gone from the rest, as from their My Tasks (ir_actions.py).
+         Dispatchers and Administrators see every task. -->
+    <record id="rule_task_user_engineer_only" model="ir.rule">
+        <field name="name">Infinity: a User sees only the tasks they are the engineer of</field>
+        <field name="model_id" ref="project.model_project_task"/>
+        <field name="domain_force">['|', ('user_ids', 'in', user.id), '&amp;', ('user_ids', '=', False), ('infinity_planned_user_ids', 'in', user.id)] if user.has_group('infinity.group_technical_report_user') and not user.has_group('infinity.group_infinity_dispatcher') else [(1, '=', 1)]</field>
+    </record>
+
+    <record id="rule_report_user_engineer_only" model="ir.rule">
+        <field name="name">Infinity: a User sees only the reports of the tasks they are the engineer of</field>
+        <field name="model_id" ref="model_infinity_technical_report"/>
+        <field name="domain_force">['|', ('task_id.user_ids', 'in', user.id), '&amp;', ('task_id.user_ids', '=', False), ('task_id.infinity_planned_user_ids', 'in', user.id)] if user.has_group('infinity.group_technical_report_user') and not user.has_group('infinity.group_infinity_dispatcher') else [(1, '=', 1)]</field>
+    </record>
 </odoo>
