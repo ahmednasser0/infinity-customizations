@@ -5,18 +5,115 @@ from odoo.exceptions import UserError
 class ProjectTask(models.Model):
     _inherit = 'project.task'
 
+    # --- What the Infinity role lets a person do on a task ----------------
+    # A User writes nothing on a task - see models/res_users.py for the
+    # roles - with two exceptions: the time they log, and putting
+    # themselves on it as Actual Engineer once a dispatcher has planned them
+    # on it, which is the button "Add me as Actual Engineer". They create no
+    # task and delete none. Dispatchers and Administrators work on tasks as
+    # Odoo lets a Project Administrator.
+    #
+    # Held at the screens' own save, as the timesheet rule is: what Odoo
+    # itself writes on a task while a User works - the timer, the chatter -
+    # is not a person editing it.
+
+    infinity_task_locked = fields.Boolean(
+        string='Locked', compute='_compute_infinity_task_locked')
+    infinity_can_assign_me = fields.Boolean(
+        string='Can Add Me', compute='_compute_infinity_can_assign_me')
+
+    @api.model
+    def _infinity_may_work_tasks(self):
+        """Whether the current user may create and edit tasks."""
+        return self.env.su or self.env.user._infinity_role() in ('dispatcher', 'admin')
+
+    @api.depends_context('uid')
+    def _compute_infinity_task_locked(self):
+        self.infinity_task_locked = not self._infinity_may_work_tasks()
+
+    @api.depends('pre_dispatch_ids', 'user_ids')
+    @api.depends_context('uid')
+    def _compute_infinity_can_assign_me(self):
+        user = self.env.user
+        mine = user.sudo().employee_ids
+        for task in self:
+            task.infinity_can_assign_me = bool(
+                mine & task.sudo().pre_dispatch_ids and user not in task.user_ids)
+
+    def action_infinity_assign_me(self):
+        """Put the current user on these tasks as Actual Engineer - where a
+        dispatcher has planned them on it, and only then."""
+        for task in self:
+            if not task.infinity_can_assign_me:
+                raise UserError(_(
+                    'You can only add yourself as Actual Engineer on a task '
+                    'you are planned on. Ask the dispatcher to plan you on it.'))
+            task.sudo().write({'user_ids': [(4, self.env.uid)]})
+        return True
+
+    _INFINITY_TASK_OPEN = {'timesheet_ids'}
+
+    @api.model
+    def _get_view(self, view_id=None, view_type='form', **options):
+        """Lock every field of a task's form for a User, the time they log
+        apart - the way infinity.technical.report locks a closed report."""
+        arch, view = super()._get_view(view_id, view_type, **options)
+        if view_type != 'form':
+            return arch, view
+        nodes = arch.xpath('//field[not(ancestor::field)]')
+        for node in nodes:
+            if node.get('name') in self._INFINITY_TASK_OPEN | {
+                    'infinity_task_locked', 'infinity_can_assign_me'}:
+                continue
+            current = (node.get('readonly') or '').strip()
+            if current in ('1', 'True', 'true'):
+                continue
+            node.set('readonly', '(%s) or infinity_task_locked' % current
+                     if current else 'infinity_task_locked')
+        if nodes and not arch.xpath("//field[@name='infinity_task_locked']"):
+            holder = nodes[0].getparent()
+            holder.insert(holder.index(nodes[0]), arch.makeelement(
+                'field', {'name': 'infinity_task_locked', 'invisible': '1'}))
+        return arch, view
+
+    def _infinity_refuse_task_edit(self, vals=None):
+        if self._infinity_may_work_tasks():
+            return
+        if vals is not None and not (set(vals) - self._INFINITY_TASK_OPEN):
+            return
+        raise UserError(_(
+            'Only a Dispatcher can create or change a task. You can log your '
+            'time on it, and add yourself as Actual Engineer once you are '
+            'planned on it.'))
+
+    @api.model
+    def name_create(self, name):
+        self._infinity_refuse_task_edit()
+        return super().name_create(name)
+
+    def unlink(self):
+        if not self.env.su:
+            self._infinity_refuse_task_edit()
+        return super().unlink()
+
+    def web_save_multi(self, vals_list, specification):
+        for vals in vals_list:
+            self._infinity_refuse_task_edit(vals)
+        return super().web_save_multi(vals_list, specification)
+
     def web_save(self, vals, specification, next_id=None):
-        """Hold the Timesheets tab to the rule account.analytic.line keeps:
-        time once saved is changed only by the task's Dispatcher or a
-        Technical Report Administrator. New lines go through - anybody logs
-        time. And the Dispatcher is set only by an administrator.
+        """Hold a save to what the user's role allows, and the Timesheets
+        tab to the rule account.analytic.line keeps: time once saved is
+        changed only by the task's Dispatcher or an Administrator. New
+        lines go through - anybody logs time.
 
         Only the rows this save changes or removes are looked at, so a save
         that moves nothing logged is not stopped by it.
         """
         from .account_analytic_line import _INFINITY_LOCKED_FIELDS
-        if 'hard_dispatch_id' in vals and not self.env['infinity.technical.report']._infinity_is_report_admin():
-            raise UserError(_('Only a Technical Report Administrator can set the Dispatcher.'))
+        if vals or not self:
+            # a new task is a create, whatever it carries
+            self._infinity_refuse_task_edit(vals if self else None)
         edited, removed = [], []
         for command in vals.get('timesheet_ids') or []:
             if not isinstance(command, (list, tuple)) or len(command) < 2:
@@ -60,13 +157,13 @@ class ProjectTask(models.Model):
     work_order_no = fields.Char(
         string='Work Order No', readonly=True, copy=False, index='btree_not_null')
 
-    # Who dispatched the visit. Set only by a Technical Report Administrator
-    # - see web_save - and the dispatcher is the one who corrects the time
-    # logged on the task (account_analytic_line.py).
+    # Who dispatched the visit. Set by a Dispatcher or an Administrator, like
+    # everything else on a task - and the dispatcher is the one who corrects
+    # the time logged on it (account_analytic_line.py).
     hard_dispatch_id = fields.Many2one(
         'hr.employee',
         string='Dispatcher',
-        help='Who dispatched the visit. Set by a Technical Report Administrator.',
+        help='Who dispatched the visit.',
         tracking=30,
     )
     infinity_report_admin = fields.Boolean(

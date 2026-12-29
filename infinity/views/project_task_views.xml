@@ -15,14 +15,23 @@
                     <field name="actual_engineer_id_code" readonly="1"
                            context="{'show_actual_engineer_id': True}"/>
                     <field name="pre_dispatch_ids" widget="many2many_tags"/>
-                    <field name="infinity_report_admin" invisible="1"/>
-                    <field name="hard_dispatch_id" readonly="not infinity_report_admin"/>
+                    <field name="hard_dispatch_id"/>
                     <field name="fse_accompany_ids" widget="many2many_tags"/>
                 </xpath>
                 <xpath expr="//field[@name='project_id']" position="after">
                     <field name="visit_type" required="1"/>
                     <!-- numbered by the system: 0001/12/2026 -->
                     <field name="work_order_no" readonly="1"/>
+                </xpath>
+
+                <!-- A User planned on the task puts themselves on it as
+                     Actual Engineer from here: the form is otherwise closed
+                     to them - see project_task.py -->
+                <xpath expr="//header" position="inside">
+                    <field name="infinity_can_assign_me" invisible="1"/>
+                    <button name="action_infinity_assign_me" type="object"
+                            string="Add me as Actual Engineer" class="btn-primary"
+                            invisible="not infinity_can_assign_me"/>
                 </xpath>
 
                 <!-- Smart buttons to open this task's Agreement / Visit History records -->
