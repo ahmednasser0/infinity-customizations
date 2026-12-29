@@ -301,10 +301,7 @@ class TechnicalReport(models.Model):
     task_date_deadline = fields.Datetime(
         related='task_id.date_deadline', string='Deadline', readonly=True)
     task_user_ids = fields.Many2many(
-        related='task_id.user_ids', string='Actual Engineers', readonly=True)
-    task_actual_engineer_user_id = fields.Many2one(
-        related='task_id.infinity_actual_engineer_id', string='Actual Engineer',
-        readonly=True)
+        related='task_id.user_ids', string='Actual Engineer', readonly=True)
     task_pre_dispatch_ids = fields.Many2many(
         related='task_id.pre_dispatch_ids', string='Planned Engineer', readonly=True)
     task_hard_dispatch_id = fields.Many2one(

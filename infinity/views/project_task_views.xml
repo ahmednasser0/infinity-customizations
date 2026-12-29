@@ -8,18 +8,10 @@
             <field name="model">project.task</field>
             <field name="inherit_id" ref="project.view_task_form2"/>
             <field name="arch" type="xml">
-                <!-- the Assignees stay underneath, for everything Odoo
-                     builds on them; the form shows the one Actual Engineer -->
                 <xpath expr="//field[@name='user_ids']" position="attributes">
                     <attribute name="string">Actual Engineer</attribute>
-                    <attribute name="invisible">1</attribute>
-                    <attribute name="required">0</attribute>
                 </xpath>
                 <xpath expr="//field[@name='user_ids']" position="after">
-                    <field name="infinity_actual_engineer_id"
-                           widget="many2one_avatar_user"
-                           required="not project_id"
-                           options="{'no_create': True, 'no_open': True}"/>
                     <field name="actual_engineer_id_code" readonly="1"
                            context="{'show_actual_engineer_id': True}"/>
                     <field name="pre_dispatch_ids" widget="many2many_tags"/>
