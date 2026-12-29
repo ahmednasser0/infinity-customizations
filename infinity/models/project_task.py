@@ -247,24 +247,46 @@ class ProjectTask(models.Model):
         for task in self:
             task.infinity_planned_user_ids = task.sudo().pre_dispatch_ids.user_id
 
-    def _search_infinity_planned_user_ids(self, operator, value):
-        # Odoo 19 hands 'in' / 'not in' with the ids as a collection of its
-        # own (an OrderedSet, which is not a set), and may still hand '='
-        # with a single id from older domains
+    # The user of the Dispatcher, for the record rules to filter by - read
+    # as superuser for the same reason as the Planned Engineer users above.
+    infinity_dispatcher_user_id = fields.Many2one(
+        'res.users', string='Dispatcher User',
+        compute='_compute_infinity_dispatcher_user_id',
+        search='_search_infinity_dispatcher_user_id')
+
+    @api.depends('hard_dispatch_id', 'hard_dispatch_id.user_id')
+    def _compute_infinity_dispatcher_user_id(self):
+        for task in self:
+            task.infinity_dispatcher_user_id = task.sudo().hard_dispatch_id.user_id
+
+    @api.model
+    def _infinity_user_ids_of(self, operator, value):
+        """(operator, user ids) of a search on one of the two fields above,
+        in the shapes Odoo 19 hands them: 'in' / 'not in' with an
+        OrderedSet, or '=' / '!=' with a single id."""
         if operator in ('=', '!='):
             operator = 'in' if operator == '=' else 'not in'
         if operator not in ('in', 'not in'):
-            raise UserError(_('Planned Engineer Users can only be searched by user.'))
+            raise UserError(_('This can only be searched by user.'))
         if isinstance(value, models.BaseModel):
             ids = value.ids
         elif isinstance(value, (str, bytes)) or not hasattr(value, '__iter__'):
             ids = [value]
         else:
             ids = list(value)
-        ids = [uid for uid in ids if isinstance(uid, int) and uid]
-        employees = self.env['hr.employee'].sudo().with_context(active_test=False).search(
-            [('user_id', 'in', ids)]) if ids else self.env['hr.employee']
-        return [('pre_dispatch_ids', operator, employees.ids)]
+        return operator, [uid for uid in ids if isinstance(uid, int) and uid]
+
+    def _infinity_employees_of(self, user_ids):
+        return self.env['hr.employee'].sudo().with_context(active_test=False).search(
+            [('user_id', 'in', user_ids)]) if user_ids else self.env['hr.employee']
+
+    def _search_infinity_dispatcher_user_id(self, operator, value):
+        operator, ids = self._infinity_user_ids_of(operator, value)
+        return [('hard_dispatch_id', operator, self._infinity_employees_of(ids).ids)]
+
+    def _search_infinity_planned_user_ids(self, operator, value):
+        operator, ids = self._infinity_user_ids_of(operator, value)
+        return [('pre_dispatch_ids', operator, self._infinity_employees_of(ids).ids)]
 
     def _infinity_tell_planned(self, before):
         """Tell the engineers newly planned on these tasks, and let them
