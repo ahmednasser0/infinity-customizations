@@ -138,6 +138,45 @@ class StockMove(models.Model):
                 line and line.machine_lot_id
                 and any(other.state == 'done' for other in line.move_ids))
 
+    # The machine's IT Serial Numbers, from the contract on the order, on the
+    # move that sends the machine - the one that carries its Printing
+    # Serial Number, the way that serial reaches the delivery. They are the
+    # numbers IT stuck on the machine, not a lot Odoo keeps stock of, so
+    # they sit beside the Lot/Serial rather than in it: filled in by the
+    # system, closed to typing, and kept as they were once the move is done.
+    #
+    # The machine move is the one for the line's machine (the Engine of a
+    # kit), on the order line the machine is sold on: the one whose serial
+    # was chosen, or else the order's machine - the one Machine Model and
+    # Manufacturer are read off. A toner on the same order is a line that
+    # "is its own machine" too, and is not the one.
+    infinity_it_serial_number = fields.Text(
+        string='IT Serial Number', compute='_compute_infinity_it_serial_number',
+        store=True, readonly=True, copy=False)
+
+    @api.depends('state', 'product_id', 'sale_line_id', 'sale_line_id.engine_product_id',
+                 'sale_line_id.machine_lot_id',
+                 'sale_line_id.order_id.service_contract_it_serial_number')
+    def _compute_infinity_it_serial_number(self):
+        for move in self:
+            if move.state == 'done' and move.infinity_it_serial_number:
+                # what went out went out
+                move.infinity_it_serial_number = move.infinity_it_serial_number
+                continue
+            move.infinity_it_serial_number = (
+                move._infinity_is_machine_move()
+                and (move.sale_line_id.order_id.service_contract_it_serial_number or '').strip()
+                or False)
+
+    def _infinity_is_machine_move(self):
+        """Whether this move sends out the machine its order sells."""
+        self.ensure_one()
+        line = self.sale_line_id
+        machine = line.engine_product_id
+        if not machine or self.product_id != machine:
+            return False
+        return bool(line.machine_lot_id) or machine == line.order_id._engine_product()
+
     # Which machine goes out is the order's to say. A move carrying a serial
     # chosen there is closed on the transfer from the start, not only once
     # something has been validated: the two must not be able to disagree.

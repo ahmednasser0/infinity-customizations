@@ -20,6 +20,14 @@
                     <attribute name="optional">show</attribute>
                     <attribute name="readonly">infinity_serial_locked</attribute>
                 </xpath>
+                <!-- and the machine's IT Serial Numbers beside it, from the
+                     order's contract, filled in like the serial and never
+                     typed - see stock_move.py -->
+                <xpath expr="//field[@name='move_ids']/list/field[@name='lot_ids']"
+                       position="after">
+                    <field name="infinity_it_serial_number" optional="show"
+                           readonly="1" widget="text"/>
+                </xpath>
             </field>
         </record>
 
