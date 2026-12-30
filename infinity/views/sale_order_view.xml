@@ -76,7 +76,10 @@
                         <group string="Service Contract" invisible="not service_contract_id">
                             <group>
                                 <field name="service_contract_machine_serial_number"/>
-                                <field name="service_contract_it_serial_number"/>
+                                <!-- settled once the quotation is confirmed:
+                                     it is what goes out on the delivery -->
+                                <field name="service_contract_it_serial_number"
+                                       readonly="state in ('sale', 'done', 'cancel')"/>
                                 <field name="service_contract_from_date"/>
                                 <field name="service_contract_to_date"/>
                                 <label for="service_contract_sla"/>

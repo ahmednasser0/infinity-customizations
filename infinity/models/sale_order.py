@@ -50,8 +50,16 @@ class SaleOrder(models.Model):
     def _compute_from_service_contract(self):
         for order in self:
             contract = order.service_contract_id
+            # The IT Serial Numbers are the order's to say only while it is a
+            # quotation: once confirmed they are what goes out on the
+            # delivery, and a contract changed afterwards does not change
+            # them. See write() below.
+            frozen = order._infinity_it_serials_frozen()
             if contract:
                 for order_field, path in order._CONTRACT_SNAPSHOT.items():
+                    if frozen and order_field == 'service_contract_it_serial_number':
+                        order[order_field] = order[order_field]
+                        continue
                     value = contract
                     for step in path.split('.'):
                         value = value[step] if value else False
@@ -297,6 +305,20 @@ class SaleOrder(models.Model):
                     maximum=maximum,
                 ))
 
+
+    def _infinity_it_serials_frozen(self):
+        """Whether this order's IT Serial Numbers are settled: it has been
+        confirmed into a sales order."""
+        self.ensure_one()
+        return self.state in ('sale', 'done')
+
+    def write(self, vals):
+        if ('service_contract_it_serial_number' in vals and not self.env.su
+                and any(order._infinity_it_serials_frozen() for order in self)):
+            raise UserError(_(
+                'The IT Serial Numbers cannot be changed once the quotation '
+                'is confirmed: they are what goes out on the delivery.'))
+        return super().write(vals)
 
 class SaleOrderLine(models.Model):
     _inherit = 'sale.order.line'

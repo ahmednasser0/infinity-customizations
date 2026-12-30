@@ -20,13 +20,15 @@
                     <attribute name="optional">show</attribute>
                     <attribute name="readonly">infinity_serial_locked</attribute>
                 </xpath>
-                <!-- and the machine's IT Serial Numbers beside it, from the
-                     order's contract, filled in like the serial and never
-                     typed - see stock_move.py -->
-                <xpath expr="//field[@name='move_ids']/list/field[@name='lot_ids']"
-                       position="after">
-                    <field name="infinity_it_serial_number" optional="show"
-                           readonly="1" widget="text"/>
+                <!-- The machine's IT Serial Numbers, from the order's
+                     contract, on a page of their own: filled in like the
+                     serial, never typed, and there only where the contract
+                     has some - see stock_move.py -->
+                <xpath expr="//notebook" position="inside">
+                    <page string="IT Serial Numbers" name="infinity_it_serials"
+                          invisible="not infinity_it_serial_number">
+                        <field name="infinity_it_serial_number" nolabel="1" readonly="1"/>
+                    </page>
                 </xpath>
             </field>
         </record>

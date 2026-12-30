@@ -1,4 +1,4 @@
-from odoo import fields, models
+from odoo import api, fields, models
 
 
 class StockPicking(models.Model):
@@ -16,3 +16,16 @@ class StockPicking(models.Model):
     infinity_technical_report_id = fields.Many2one(
         'infinity.technical.report', string='Technical Report',
         ondelete='set null', index='btree_not_null', copy=False)
+
+    # The machine's IT Serial Numbers, off the move that sends it out (see
+    # stock_move.py), for the page of their own on the transfer - shown only
+    # where the order's contract has some.
+    infinity_it_serial_number = fields.Text(
+        string='IT Serial Numbers', compute='_compute_infinity_it_serial_number')
+
+    @api.depends('move_ids.infinity_it_serial_number')
+    def _compute_infinity_it_serial_number(self):
+        for picking in self:
+            picking.infinity_it_serial_number = next(
+                (move.infinity_it_serial_number for move in picking.move_ids
+                 if move.infinity_it_serial_number), False)
