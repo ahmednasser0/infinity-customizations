@@ -320,6 +320,55 @@ class SaleOrder(models.Model):
                 'is confirmed: they are what goes out on the delivery.'))
         return super().write(vals)
 
+    # --- Every printed version, in the chatter ------------------------------
+    # Printed from its Print button, a quotation leaves the PDF in its
+    # chatter - once per version: printed again unchanged, it adds nothing;
+    # changed and printed, it adds the new one beside the old. "Changed" is
+    # read off the order and its lines having been written to since the
+    # copy before. The marker is written straight to the table: written the
+    # ordinary way it would itself count as a change, and every print would
+    # look like a new version.
+    infinity_print_signature = fields.Char(
+        string='Last Printed Version', copy=False, readonly=True)
+
+    def _infinity_print_fingerprint(self):
+        self.ensure_one()
+        stamps = [self.write_date] + self.order_line.mapped('write_date')
+        return '%s|%s|%s' % (max(filter(None, stamps), default=''),
+                             len(self.order_line), self.amount_total)
+
+    def _infinity_keep_printed(self, report, printed):
+        """Post `printed` - {order id: PDF bytes} - in each order's chatter,
+        where the order has changed since the copy posted before."""
+        Attachment = self.env['ir.attachment'].sudo()
+        for order in self.sudo():
+            content = printed.get(order.id)
+            if not content or order.infinity_print_signature == order._infinity_print_fingerprint():
+                continue
+            stamp = fields.Datetime.context_timestamp(
+                order.with_user(self.env.user), fields.Datetime.now())
+            label = _('Quotation') if order.state in ('draft', 'sent') else _('Order')
+            attachment = Attachment.create({
+                'name': '%s - %s (%s).pdf' % (label, order.name, stamp.strftime('%Y-%m-%d %H:%M')),
+                'raw': content,
+                'mimetype': 'application/pdf',
+                'res_model': 'sale.order',
+                'res_id': order.id,
+            })
+            order.message_post(
+                body=_('%(label)s printed: this is the version printed on %(when)s.',
+                       label=label, when=stamp.strftime('%Y-%m-%d %H:%M')),
+                attachment_ids=attachment.ids,
+                author_id=self.env.user.partner_id.id,
+                message_type='comment', subtype_xmlid='mail.mt_note')
+            # after the post, which may itself touch the order
+            self.env.flush_all()
+            order.invalidate_recordset(['write_date'])
+            self.env.cr.execute(
+                "UPDATE sale_order SET infinity_print_signature = %s WHERE id = %s",
+                (order._infinity_print_fingerprint(), order.id))
+            order.invalidate_recordset(['infinity_print_signature'])
+
 class SaleOrderLine(models.Model):
     _inherit = 'sale.order.line'
 

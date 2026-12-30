@@ -21,3 +21,4 @@ from . import product_template
 from . import res_partner
 from . import res_users
 from . import ir_actions
+from . import ir_actions_report
